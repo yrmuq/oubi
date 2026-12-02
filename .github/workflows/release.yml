@@ -55,5 +55,6 @@ jobs:
     needs: publish
     permissions:
       contents: write
+      pull-requests: write
       packages: write
     uses: ./.github/workflows/deps.yml

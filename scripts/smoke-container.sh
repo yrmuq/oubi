@@ -11,6 +11,7 @@ if ! docker exec -i "$container" python - <<'PY'
 import json
 import sqlite3
 import subprocess
+import sys
 import time
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -38,6 +39,8 @@ assert not status["vault_enabled"]
 
 subprocess.run(["id", "-un"], check=True)
 subprocess.run(["cryptomator-cli", "--version"], check=True)
+mounters = subprocess.check_output(["cryptomator-cli", "list-mounters"], text=True)
+assert "org.cryptomator.frontend.fuse.mount.LinuxFuseMountProvider" in mounters
 subprocess.run(["fusermount3", "--version"], check=True)
 assert "+TPM2" in subprocess.check_output(["systemd-creds", "--version"], text=True)
 
@@ -83,6 +86,12 @@ from PIL import Image, ImageDraw
 from sys import path
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+# GPU installers bootstrap their own pip even though the base runtime omits it.
+with TemporaryDirectory() as directory:
+    subprocess.run([sys.executable, "-m", "venv", directory], check=True)
+    subprocess.run([str(Path(directory) / "bin" / "python"), "-m", "pip", "--version"], check=True)
+
 path.insert(0, "/opt/oubi")
 from oubi_files import open_image
 from oubi_duplicates import MAX_DISTANCE, fingerprint

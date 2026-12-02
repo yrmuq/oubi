@@ -37,11 +37,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     concurrency:
       group: oubi-dependency-updates
       cancel-in-progress: false
     outputs:
-      ref: ${{ steps.update.outputs.ref }}
+      number: ${{ steps.update.outputs.number }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,7 +61,7 @@ jobs:
           git fetch origin deps
           git switch --detach origin/deps
           report_dir=$(mktemp -d)
-          base=$(awk '/ AS python-base$/ {print $2}' Dockerfile)
+          base=$(sh scripts/python-base.sh image)
           docker run --rm -v "$report_dir:/report" "$base" \
             python -m pip install --quiet --dry-run --ignore-installed --only-binary=:all: \
             --index-url https://download.pytorch.org/whl/cpu --report /report/resolve.json torch torchvision
@@ -68,6 +69,7 @@ jobs:
           sh scripts/lock-cpu.sh
           python3 scripts/update-gpu-pins.py
           python3 scripts/cryptomator-cli.py update dependencies/cryptomator.json
+          python3 scripts/cryptomator-runtime.py update dependencies/cryptomator-runtime.json
           if [[ -n "$SECURITY_FINGERPRINT" ]]; then
             [[ $SECURITY_FINGERPRINT =~ ^[0-9a-f]{64}$ ]]
             printf '%s\n' "$SECURITY_FINGERPRINT" > dependencies/security-refresh.txt
@@ -78,17 +80,37 @@ jobs:
           if ! git diff --quiet -- dependencies; then
             git add dependencies
             git commit -m 'Refresh dependency locks and system packages'
-            git push origin HEAD:refs/heads/deps
-            echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            branch="automation/dependencies-$(git rev-parse 'HEAD^{tree}')"
+            number=$(gh pr list --base deps --head "$branch" --json number --jq '.[0].number // empty')
+            if [[ -z $number ]]; then
+              if ! git ls-remote --exit-code origin "refs/heads/$branch"; then
+                git push origin "HEAD:refs/heads/$branch"
+              fi
+              number=$(gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
+                -f base=deps -f head="$branch" -f title='Refresh dependency locks and system packages' \
+                -f body='Automated refresh of the dependency pins and system package inputs.' --jq .number)
+            fi
+            [[ $number =~ ^[1-9][0-9]*$ ]]
+            echo "number=$number" >> "$GITHUB_OUTPUT"
           fi
 
-  prerelease:
+  check-update:
     needs: update-pins
-    if: ${{ !cancelled() && (github.ref == 'refs/heads/deps' || needs.update-pins.outputs.ref != '') }}
+    if: ${{ needs.update-pins.outputs.number != '' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+    uses: ./.github/workflows/dependency-pr.yml
+    with:
+      number: ${{ needs.update-pins.outputs.number }}
+
+  prerelease:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/deps' }}
     permissions:
       contents: write
       packages: write
     uses: ./.github/workflows/publish-image.yml
     with:
       channel: deps
-      ref: ${{ needs.update-pins.outputs.ref || github.sha }}
+      ref: ${{ github.sha }}

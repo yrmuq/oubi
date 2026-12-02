@@ -1,0 +1,63 @@
+name: Build and verify the Oubi containers
+description: Build the amd64 Oubi and TPM images once and test them together.
+inputs:
+  labels:
+    description: Optional OCI labels to apply to both images.
+    default: ''
+  oubi-ref:
+    description: Immutable Oubi image to restore when resuming publication.
+    default: ''
+  tpm-ref:
+    description: Immutable TPM image to restore when resuming publication.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@v4
+    - uses: docker/build-push-action@v7
+      if: ${{ inputs.oubi-ref == '' }}
+      with:
+        context: .
+        platforms: linux/amd64
+        pull: true
+        load: true
+        tags: oubi:smoke
+        labels: ${{ inputs.labels }}
+        cache-from: type=gha,scope=oubi-linux-amd64
+        cache-to: type=gha,mode=max,scope=oubi-linux-amd64
+    - uses: docker/build-push-action@v7
+      if: ${{ inputs.tpm-ref == '' }}
+      with:
+        context: .
+        file: tpm/Dockerfile
+        platforms: linux/amd64
+        pull: true
+        load: true
+        tags: oubi-tpm:smoke
+        labels: ${{ inputs.labels }}
+        cache-from: type=gha,scope=oubi-tpm-linux-amd64
+        cache-to: type=gha,mode=max,scope=oubi-tpm-linux-amd64
+    - name: Restore previously uploaded images
+      if: ${{ inputs.oubi-ref != '' || inputs.tpm-ref != '' }}
+      shell: bash
+      env:
+        OUBI_REF: ${{ inputs.oubi-ref }}
+        TPM_REF: ${{ inputs.tpm-ref }}
+      run: |
+        if [[ -n $OUBI_REF ]]; then
+          docker pull "$OUBI_REF"
+          docker tag "$OUBI_REF" oubi:smoke
+        fi
+        if [[ -n $TPM_REF ]]; then
+          docker pull "$TPM_REF"
+          docker tag "$TPM_REF" oubi-tpm:smoke
+        fi
+    - name: Test with the candidate's Python and installed packages
+      shell: bash
+      run: |
+        docker run --rm --network none --user "$(id -u):$(id -g)" \
+          -e PYTHONPATH=/opt/oubi -v "$PWD:/source:ro" -w /source \
+          --entrypoint python oubi:smoke -m unittest discover -s tests
+        sh scripts/check.sh --shell
+        sh scripts/smoke-container.sh oubi:smoke linux/amd64
+        sh scripts/smoke-tpm.sh oubi-tpm:smoke oubi:smoke
