@@ -2,7 +2,7 @@
 set -eu
 
 image="${1:?image}"
-client_image="${2:-python:3.12-slim-bookworm}"
+client_image="${2:?Oubi client image}"
 sockets=$(docker volume create)
 keys=
 service=

@@ -3,18 +3,13 @@ set -eu
 
 git fetch origin main
 main=$(git rev-parse origin/main)
-if git ls-remote --exit-code --heads origin refs/heads/deps >/dev/null; then
-    git fetch origin deps
-else
-    status=$?
-    [ "$status" -eq 2 ] || exit "$status"
-    git push origin "$main:refs/heads/deps"
-    exit
-fi
+git fetch origin deps
 
 if git merge-base --is-ancestor "$main" origin/deps; then
     exit
 fi
+checkpoint=$(python3 scripts/deps-cutoff.py before)
+trap 'python3 scripts/deps-cutoff.py after "$checkpoint"' EXIT
 if git merge-base --is-ancestor origin/deps "$main"; then
     git push origin "$main:refs/heads/deps"
     exit

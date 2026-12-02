@@ -6,6 +6,10 @@ on:
       number:
         required: true
         type: string
+      fixes:
+        description: Optional trusted security plan artifact from this run
+        type: string
+        default: ''
 
 jobs:
   checks:
@@ -22,6 +26,9 @@ jobs:
       head: ${{ steps.candidate.outputs.head }}
       base: ${{ steps.candidate.outputs.base }}
       branch: ${{ steps.candidate.outputs.branch }}
+      candidate: ${{ steps.source.outputs.candidate }}
+      version: ${{ steps.source.outputs.version }}
+      scan: ${{ steps.source.outputs.scan }}
     steps:
       - name: Identify the current dependency candidate
         id: candidate
@@ -39,7 +46,7 @@ jobs:
                (.head.ref | test("^automation/(dependencies-[a-f0-9]{40}|security-[0-9]+-[a-f0-9]{40})$"))))
           ' <<<"$data" >/dev/null
           jq -r '"head=\(.head.sha)\nbase=\(.base.sha)\nbranch=\(.head.ref)"' <<<"$data" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/pull/${{ inputs.number }}/merge
           fetch-depth: 2
@@ -51,20 +58,94 @@ jobs:
         run: |
           [[ $(git rev-parse 'HEAD^1') == "$BASE_SHA" ]]
           [[ $(git rev-parse 'HEAD^2') == "$HEAD_SHA" ]]
+      - name: Record the build and any security fixes to recheck
+        id: source
+        env:
+          FIXES: ${{ inputs.fixes }}
+        run: |
+          candidate=$(git rev-parse HEAD)
+          version=$(cat VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          scan=false
+          if [[ -n $FIXES ]] || ! git diff --quiet HEAD^1 HEAD -- dependencies/security-refresh.txt; then
+            scan=true
+          fi
+          printf 'candidate=%s\nversion=%s\nscan=%s\n' "$candidate" "$version" "$scan" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-candidate
+        with:
+          archives: ${{ steps.source.outputs.scan == 'true' && format('{0}/oubi-candidates', runner.temp) || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.candidate }}
+            org.opencontainers.image.version=${{ steps.source.outputs.version }}
+            org.opencontainers.image.licenses=GPL-3.0-only
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ steps.source.outputs.scan == 'true' }}
+        with:
+          name: dependency-candidates-${{ inputs.number }}-${{ steps.source.outputs.candidate }}
+          path: ${{ runner.temp }}/oubi-candidates/*.tar
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+          overwrite: true
+
+  scan:
+    needs: checks
+    if: ${{ needs.checks.outputs.scan == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.checks.outputs.candidate }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dependency-candidates-${{ inputs.number }}-${{ needs.checks.outputs.candidate }}
+          path: ${{ runner.temp }}/oubi-candidates
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: ${{ inputs.fixes != '' }}
+        with:
+          name: ${{ inputs.fixes }}
+          path: ${{ runner.temp }}/oubi-plan
+      - uses: ./.github/actions/scan-candidate
+        with:
+          sha: ${{ needs.checks.outputs.candidate }}
+          version: ${{ needs.checks.outputs.version }}
+          archives: ${{ runner.temp }}/oubi-candidates
+          reports: ${{ runner.temp }}/oubi-reports
+      - name: Check that the selected advisories are fixed
+        env:
+          FIXES: ${{ inputs.fixes != '' && format('{0}/oubi-plan/security-plan.json', runner.temp) || 'dependencies/security-refresh.txt' }}
+          REPORT: ${{ runner.temp }}/oubi-reports/findings.json
+        run: python3 scripts/check-security-fixes.py "$FIXES" "$REPORT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: dependency-scan-${{ inputs.number }}-${{ needs.checks.outputs.candidate }}
+          path: ${{ runner.temp }}/oubi-reports
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
   merge:
-    needs: checks
+    needs: [checks, scan]
+    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.checks.outputs.scan != 'true' || needs.scan.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
     concurrency:
       group: oubi-dependency-updates
-      cancel-in-progress: false
+      queue: max
     outputs:
       ref: ${{ steps.merge.outputs.ref }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
       - name: Merge only the checked candidate
         id: merge
         env:
@@ -81,6 +162,8 @@ jobs:
             echo "PR or dependency base changed while checks ran. Recheck before merging." >&2
             exit 1
           fi
+          checkpoint=$(python3 scripts/deps-cutoff.py before)
+          trap 'python3 scripts/deps-cutoff.py after "$checkpoint"' EXIT
           ref=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
             -f sha="$HEAD_SHA" -f merge_method=merge --jq 'select(.merged) | .sha')
           [[ $ref =~ ^[a-f0-9]{40}$ ]]
@@ -107,14 +190,3 @@ jobs:
           number=${name%-*}
           gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" \
             -f event_type=oubi-reconcile-security-pr -F "client_payload[number]=$number"
-
-  prerelease:
-    needs: merge
-    if: ${{ !cancelled() && needs.merge.outputs.ref != '' }}
-    permissions:
-      contents: write
-      packages: write
-    uses: ./.github/workflows/publish-image.yml
-    with:
-      channel: deps
-      ref: ${{ needs.merge.outputs.ref }}

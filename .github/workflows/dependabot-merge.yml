@@ -23,7 +23,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      packages: write
     uses: ./.github/workflows/dependency-pr.yml
     with:
       number: ${{ inputs.number || format('{0}', github.event.pull_request.number) }}

@@ -1,0 +1,42 @@
+name: Weekly dependency prerelease
+
+on:
+  schedule:
+    - cron: '0 17 * * 5'
+
+permissions: {}
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: oubi-dependency-updates
+      queue: max
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      source: ${{ steps.cutoff.outputs.source }}
+      cutoff: ${{ steps.cutoff.outputs.cutoff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Select the original cutoff even when the run is retried
+        id: cutoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          python3 scripts/deps-cutoff.py select "$started"
+
+  prerelease:
+    needs: select
+    if: ${{ needs.select.outputs.source != '' }}
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      channel: deps
+      ref: ${{ needs.select.outputs.source }}
+      cutoff: ${{ needs.select.outputs.cutoff }}

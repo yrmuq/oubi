@@ -14,3 +14,9 @@ sh -n scripts/python-base.sh
 sh -n tpm/check.sh
 bash -n scripts/publish-image.sh
 bash -n scripts/route-security-pr.sh
+
+sh -n scripts/install-oci-tools.sh
+bash -n scripts/scan-candidates.sh
+bash -n scripts/verify-release-scan.sh
+bash -n scripts/propose-dependencies.sh
+bash -n scripts/reuse-dependency-pr.sh
