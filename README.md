@@ -1,6 +1,6 @@
 <div align="center">
 
-  <img src="assets/oubi.svg" width="64" height="64" alt="Golden Oubi bell">
+  <img src="assets/logo.webp" width="64" height="64" alt="Golden Oubi bell">
   <h1>oubi</h1>
 
   [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
@@ -11,13 +11,15 @@
 ---
 
 > [!NOTE]
-> This project is in active development. Behavior can change and bugs may occur. A finished `tags.csv` can become outdated. Delete `tags.csv` and the saved `.txt` files under each source folder’s `tags/` directory, then run tagging again.
+> Oubi is in active development. Behavior can change, bugs may occur, and saved settings or indexes can become outdated. Use the recount button to refresh the folder and tag index after edits made outside Oubi.
 
 ---
 
 `oubi` tags anime images with [PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) and sorts them by series, rating, character, and selected genres. The self-hosted web interface runs in a CPU container. Tagging and sorting are separate steps, so you can sort again using saved tags.
 
-![Oubi web interface showing the folder list, image preview, tag filter, and job controls](docs/oubi-web.png)
+<p align="center">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
+</p>
 
 ---
 
@@ -90,7 +92,7 @@ Select a GPU in the header and click its `Install` button. The terminal shows th
 
 Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images. Stable releases are `X.Y.0` and publish `ghcr.io/yrmuq/oubi:latest`. Automated dependency prereleases use `X.Y.Z` with `Z > 0` and use their numbered tag. Development builds use `:dev`. All three channels run the web interface.
 
-The [Dependencies workflow](.github/workflows/deps.yml) updates the Python lock, resolves CPU and GPU wheel sets, verifies new Cryptomator CLI releases, and refreshes Debian and Alpine packages. The [security workflow](.github/workflows/security.yml) scans the published stable images daily and requests a dependency build for newly fixable high or critical findings. Set the optional repository Actions secret `OUBI_SECURITY_WEBHOOK` to an HTTPS Mattermost incoming webhook to receive scan alerts.
+The [Dependencies workflow](.github/workflows/deps.yml) updates the Python lock, resolves CPU and GPU wheel sets, verifies new Cryptomator CLI releases, updates its bundled Java libraries, and refreshes Debian and Alpine packages. The [security workflow](.github/workflows/security.yml) scans the published stable images daily and requests a dependency build for newly fixable high or critical findings. Set the optional repository Actions secret `OUBI_SECURITY_WEBHOOK` to an HTTPS Mattermost incoming webhook to receive scan alerts.
 
 ### Docker
 
@@ -228,5 +230,5 @@ The scripts and `Dockerfile` in this repository are licensed under `GPL-3.0-only
 | Transformers | [huggingface/transformers](https://github.com/huggingface/transformers) | `Apache-2.0` | Loads the tagger pipeline. |
 | timm | [huggingface/pytorch-image-models](https://github.com/huggingface/pytorch-image-models) | `Apache-2.0` | Required by the tagger model code. |
 | Pillow JPEG XL plugin | [Isotr0py/pillow-jpegxl-plugin](https://github.com/Isotr0py/pillow-jpegxl-plugin) | `GPL-3.0-or-later` | Shared decoder with a bundled license and [matching source distribution](https://pypi.org/project/pillow-jxl-plugin/1.3.8/#files). |
-| Cryptomator CLI | [cryptomator/cli](https://github.com/cryptomator/cli) | `AGPL-3.0-only` | The upstream Linux x86_64 binary and license ship with Oubi. The [dependency lock](dependencies/cryptomator.json) records the release and archive checksum. |
+| Cryptomator CLI | [cryptomator/cli](https://github.com/cryptomator/cli) | `AGPL-3.0-only` | Oubi bundles the upstream Linux x86_64 CLI and license for FUSE. The [CLI lock](dependencies/cryptomator.json) records the upstream archive checksum. The [runtime lock](dependencies/cryptomator-runtime.json) records the updated Java libraries. |
 | Go TPM | [google/go-tpm](https://github.com/google/go-tpm) | `Apache-2.0` | The Alpine service uses the library to seal and unseal the key used for scheduled vault credentials. |

@@ -951,12 +951,12 @@ async function submitSchedule(payload, errorTarget = scheduleError) {
     });
     const data = await response.json();
     if (!response.ok) {
-      if (scheduleDialog.open) showScheduleError(data.error || t(364), errorTarget);
+      if (scheduleDialog.open) showScheduleError(data.error || errorText(364), errorTarget);
       return false;
     }
     return true;
   } catch {
-    if (scheduleDialog.open) showScheduleError(t(364), errorTarget);
+    if (scheduleDialog.open) showScheduleError(errorText(364), errorTarget);
     return false;
   } finally {
     changingSchedule = false;
@@ -973,6 +973,10 @@ function t(id) {
   const pack = catalogs[lang] || catalogs.en || {};
   const english = catalogs.en || {};
   return pack[String(id)] || english[String(id)] || "";
+}
+
+function errorText(id) {
+  return `[${id}] ${t(id)}`;
 }
 
 function readPreference(key) {
@@ -1552,7 +1556,7 @@ async function chooseMigrationFolder(input, path) {
     input.dataset.ready = "true";
   } catch {
     if (scope === vaultScope && migrationDialog.open && input.options[0] === current)
-      showScheduleError(t(406), migrationMessage);
+      showScheduleError(errorText(406), migrationMessage);
   } finally {
     if (input.options[0] === current) input.disabled = false;
     updateMigrationSubmit();
@@ -1686,7 +1690,7 @@ async function changeVault(action, password) {
         vaultError.textContent = data.error || t(169);
         vaultError.hidden = false;
       } else {
-        showNotice(data.error || t(170));
+        showNotice(data.error || errorText(170));
       }
       return;
     }
@@ -1698,7 +1702,7 @@ async function changeVault(action, password) {
       vaultError.textContent = t(250);
       vaultError.hidden = false;
     } else {
-      showNotice(t(170));
+      showNotice(errorText(170));
     }
   } finally {
     vaultBusy = false;
@@ -1866,9 +1870,9 @@ function updateFavorites(endpoint, payload, errorId) {
         showFavorites(data);
         return true;
       }
-      showNotice(data.error || t(errorId));
+      showNotice(data.error || errorText(errorId));
     } catch {
-      if (scope === vaultScope) showNotice(t(errorId));
+      if (scope === vaultScope) showNotice(errorText(errorId));
     }
     return false;
   });
@@ -2149,7 +2153,7 @@ async function confirmDelete() {
       galleryRequest++;
       statusShown = ++statusRequest;
       discardQueuedImages(new Set([target.path]));
-      showNotice(t(323));
+      showNotice(errorText(323));
       vocab = [];
       tick();
     }
@@ -2391,9 +2395,9 @@ async function sendGpuRequest(endpoint, payload, errorId) {
       body: JSON.stringify(payload),
     });
     if (response.ok) return true;
-    showNotice((await response.json()).error || t(errorId));
+    showNotice((await response.json()).error || errorText(errorId));
   } catch {
-    showNotice(t(errorId));
+    showNotice(errorText(errorId));
   } finally {
     sendingGpuRequest = false;
     await tick();
@@ -2454,7 +2458,7 @@ async function start(mode) {
       }),
     });
     if (!response.ok) {
-      showNotice((await response.json()).error || t(100));
+      showNotice((await response.json()).error || errorText(100));
       return;
     }
     const data = await response.json();
@@ -2471,7 +2475,7 @@ async function start(mode) {
     }
     tick();
   } catch {
-    showNotice(t(100));
+    showNotice(errorText(100));
   }
 }
 
@@ -2485,9 +2489,9 @@ recountFolders.onclick = async () => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope }),
     });
     if (scope !== vaultScope) return;
-    if (!response.ok) showNotice((await response.json()).error || t(199));
+    if (!response.ok) showNotice((await response.json()).error || errorText(199));
   } catch {
-    if (scope === vaultScope) showNotice(t(199));
+    if (scope === vaultScope) showNotice(errorText(199));
   } finally {
     recountPending = false;
     tick();
@@ -2739,7 +2743,7 @@ async function exportSettingsFile(type, scope) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch {
-    showNotice(t(228));
+    showNotice(errorText(228));
   }
 }
 
@@ -2797,11 +2801,11 @@ settingsFile.onchange = async () => {
         Array.isArray(pack.data) || typeof pack.data !== "object") throw new Error("Invalid settings file");
     data = pack.data;
   } catch {
-    showNotice(t(226));
+    showNotice(errorText(226));
     return;
   }
   if (type === "favorites" && scope !== vaultScope) {
-    showNotice(t(172));
+    showNotice(errorText(172));
     return;
   }
   const imported = type === "favorites"
@@ -3168,7 +3172,7 @@ document.getElementById("lang").onchange = async (event) => {
     tick();
   } catch {
     selector.value = languageChoice;
-    showNotice(t(98));
+    showNotice(errorText(98));
   } finally {
     selector.disabled = false;
   }
@@ -3543,7 +3547,7 @@ migrationForm.onsubmit = async event => {
         recursive: recursive.checked }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || t(407));
+    if (!response.ok) throw new Error(data.error || errorText(407));
     migrationBusy = true;
     showMigrationReport({id: data.id, running: true});
     tick();
@@ -3555,7 +3559,7 @@ migrationForm.onsubmit = async event => {
   }
 };
 if (initialVaultFolder) selectFolderLocation(initialVaultFolder);
-if (initialVaultFolder === null) showNotice(t(257));
+if (initialVaultFolder === null) showNotice(errorText(257));
 loadFolders();
 loadFavorites();
 renderFolders();

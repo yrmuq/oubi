@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
 
+python_version=$(sh scripts/python-base.sh version)
+
 uv pip compile requirements.txt dependencies/cpu-wheels.txt --upgrade \
     --no-header --no-annotate --generate-hashes --only-binary=:all: \
-    --python-version 3.12 --python-platform x86_64-manylinux_2_36 \
+    --python-version "$python_version" --python-platform x86_64-manylinux_2_36 \
     --index https://download.pytorch.org/whl/cpu --default-index https://pypi.org/simple \
     --index-strategy unsafe-best-match --output-file dependencies/cpu.lock.txt >/dev/null
 

@@ -1,0 +1,32 @@
+[
+  {
+    "group": "com.fasterxml.jackson.core",
+    "name": "jackson-annotations",
+    "version": "2.18.12",
+    "sha256": "143b94dd8caa3d5eb4417672f7d00472cec33626cbcb0fd35f0616de0dbccabf"
+  },
+  {
+    "group": "com.fasterxml.jackson.core",
+    "name": "jackson-core",
+    "version": "2.18.12",
+    "sha256": "367afb4be3efa8a1636200b5faefb67d7d0a1b730f64ec55a971229cb673bc23"
+  },
+  {
+    "group": "com.fasterxml.jackson.core",
+    "name": "jackson-databind",
+    "version": "2.18.12",
+    "sha256": "02b62d64819bc1dbad7f1195c805f950ab3dceef1a479d0e9c55d99b7a04c255"
+  },
+  {
+    "group": "com.google.guava",
+    "name": "guava",
+    "version": "33.8.0-jre",
+    "sha256": "97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161"
+  },
+  {
+    "group": "com.google.guava",
+    "name": "failureaccess",
+    "version": "1.0.3",
+    "sha256": "cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb"
+  }
+]

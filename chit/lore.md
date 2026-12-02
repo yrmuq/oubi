@@ -11,10 +11,11 @@
 - Prefer a ready installed GPU at page startup and honor an explicit manual device selection while the device is available.
 - In the web interface, show the GPU bundle and its estimated download size in the shared terminal before starting a download. Accept `y` or `n` there for the specific pending installation or removal request.
 - Protect GPU runtime packages while a job uses them and retain a shared CUDA build while another card remains configured for it.
-
 - Read and write image tag sidecars only in the image directory's `tags/` subfolder, using the full image filename plus `.txt` to distinguish images with the same stem.
 - Image deletion applies only to the confirmed file revision in its original workspace and removes only that image's tag sidecar and index entries.
 - Deleting an image from its browser tile works even when its contents cannot be decoded.
+- Leave existing `YYYY-Q1`–`YYYY-Q4` folders and their contents untouched during migration so reruns do not move sorted images.
+- Leave a source subfolder in place if its tree contains a quarter folder, since moving the tree would also move that quarter.
 - Keep status polling independent of vault filesystem requests so the terminal can report a slow unlock or network scan.
 - Release the Cryptomator lock before sending file and folder responses so a slow or disconnected browser cannot block other reads or page reloads.
 - Store the vault's rebuildable SQLite index inside Cryptomator and execute queries in memory for the open session, avoiding SQLite file locking on the NAS.

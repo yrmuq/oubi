@@ -4,9 +4,10 @@ FROM python-base AS cryptomator
 
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
     && apt-get install -y --no-install-recommends unzip
-COPY scripts/cryptomator-cli.py dependencies/cryptomator.json /tmp/
+COPY scripts/cryptomator-cli.py scripts/cryptomator-runtime.py dependencies/cryptomator*.json /tmp/
 RUN python /tmp/cryptomator-cli.py download /tmp/cryptomator.json /tmp/cryptomator-cli.zip \
-    && unzip -q /tmp/cryptomator-cli.zip -d /opt
+    && unzip -q /tmp/cryptomator-cli.zip -d /opt \
+    && python /tmp/cryptomator-runtime.py install /tmp/cryptomator-runtime.json /opt/cryptomator-cli
 
 FROM python-base
 
@@ -22,15 +23,14 @@ RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.
         systemd libtss2-esys-3.0.2-0 libtss2-rc0 libtss2-mu0 libtss2-tcti-device0 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-COPY dependencies/pip.txt dependencies/cpu.lock.txt /tmp/
+# The shared codec is available to the CPU and GPU runtimes.
+COPY dependencies/pip.txt dependencies/cpu.lock.txt dependencies/jxl.txt /tmp/
 RUN pip install --no-cache-dir --only-binary=:all: --no-deps -r /tmp/pip.txt \
     && pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps \
         --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/cpu.lock.txt \
-    && pip check
-
-# The tagger loads the shared codec from its script directory in CPU and GPU environments.
-COPY dependencies/jxl.txt /tmp/jxl.txt
-RUN pip install --no-cache-dir --no-deps --only-binary=:all: --target /opt/oubi -r /tmp/jxl.txt
+    && pip check \
+    && pip install --no-cache-dir --no-deps --only-binary=:all: --target /opt/oubi -r /tmp/jxl.txt \
+    && python -m pip uninstall --yes pip
 
 COPY requirements.txt /opt/oubi/requirements.txt
 COPY dependencies/gpu.json dependencies/pip.txt dependencies/shared.txt dependencies/default-model.txt /opt/oubi/dependencies/

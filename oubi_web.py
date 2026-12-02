@@ -258,6 +258,10 @@ def text(number, *, language=None, **values):
             return english
 
 
+def error_text(message_id, *, language=None, **values):
+    return f"[{message_id}] " + text(message_id, language=language, **values)
+
+
 def gpu_transfer_text(transfer, downloaded, expected, language):
     def mib(size):
         return f"{size / 1048576:.1f}"
@@ -649,7 +653,7 @@ def folder_names(root=IMAGES, *, exclude=None):
                     and not path.name.startswith(".") and not in_output(path, exclude)]
     except OSError as error:
         if not exclude:
-            print(text(26, path=root, error=error), flush=True)
+            print(error_text(26, path=root, error=error), flush=True)
         return []
     children.sort(key=lambda path: path.name.lower())
     if children:
@@ -855,17 +859,17 @@ def source_folders(root=IMAGES, *, directory="", csv=CSV_PATH, sorted_list=SORTE
 
 def absolute_folders(rels, root=IMAGES, *, language=None, exclude=None):
     if not isinstance(rels, list) or not rels:
-        return None, text(85, language=language)
+        return None, error_text(85, language=language)
     paths = []
     for rel in rels:
         if not isinstance(rel, str):
-            return None, text(86, language=language)
+            return None, error_text(86, language=language)
         try:
             path = resolve_under(root, rel)
         except ValueError:
-            return None, text(86, language=language)
+            return None, error_text(86, language=language)
         if not path.is_dir() or is_workspace_metadata(path) or in_output(path, exclude):
-            return None, text(86, language=language)
+            return None, error_text(86, language=language)
         paths.append(str(path))
     return paths, None
 
@@ -1074,11 +1078,11 @@ def flag_on(value):
 
 def reject_reason(model_state, job_running, mode, *, language=None):
     if not isinstance(mode, str) or mode not in MODES:
-        return text(32, language=language)
+        return error_text(32, language=language)
     if job_running:
-        return text(33, language=language)
+        return error_text(33, language=language)
     if mode in {"tag", "all"} and model_state != "ready":
-        return text(34, language=language)
+        return error_text(34, language=language)
     return None
 
 
@@ -1086,16 +1090,16 @@ def preflight(mode, *, language=None, workspace=None, output=None):
     workspace = workspace or normal_workspace()
     output = output or workspace.output
     if mode in {"tag", "all"} and not os.path.isdir(workspace.images):
-        return text(35, language=language)
+        return error_text(35, language=language)
     batch = os.environ.get("OUBI_BATCH_SIZE", "1")
     if mode in {"tag", "all"} and (not batch.isdigit() or int(batch) < 1):
-        return text(36, language=language)
+        return error_text(36, language=language)
     if mode in {"sort", "plan", "all"} and not os.path.isdir(output) and output != workspace.excluded:
-        return text(37, language=language)
+        return error_text(37, language=language)
     if mode in {"sort", "plan"} and not os.path.isfile(workspace.csv):
-        return text(38, language=language)
+        return error_text(38, language=language)
     if mode in {"sort", "plan", "all"} and os.environ.get("OUBI_NSFW_FROM", "q") not in {"q", "e"}:
-        return text(39, language=language)
+        return error_text(39, language=language)
     return None
 
 
@@ -1230,7 +1234,7 @@ class App:
             try:
                 reason = catalog.restore()
             except (OSError, sqlite3.Error, AttributeError) as error:
-                self.note(text(262, error=error))
+                self.note(error_text(262, error=error))
             else:
                 if reason is None:
                     self.catalog = catalog
@@ -1903,7 +1907,7 @@ class App:
                         found = [{"path": "", "total": total}]
         except (OSError, ValueError, sqlite3.Error) as error:
             found = None
-            self.note(text(27, error=error))
+            self.note(error_text(27, error=error))
         finally:
             if catalog is not None and self.catalog is not catalog:
                 catalog.db.close()
@@ -2075,7 +2079,7 @@ class App:
                 self.step = text(23)
                 self.percent = 100
         except Exception as error:
-            self.note(text(24, error=error))
+            self.note(error_text(24, error=error))
             with self.lock:
                 self.model_state = "error"
 
@@ -2090,9 +2094,9 @@ class App:
     def start(self, mode, folders, *, language=None, device="cpu", architecture="auto", gpu="auto", destination=None):
         workspace = self.paths
         if destination is not None and destination not in ("vault", "output"):
-            return text(171, language=language)
+            return error_text(171, language=language)
         if destination == "vault" and not workspace.excluded:
-            return text(171, language=language)
+            return error_text(171, language=language)
         output = OUTPUT if destination == "output" else workspace.output
         paths, error = absolute_folders(folders, workspace.images, language=language, exclude=workspace.excluded)
         reason = error or preflight(mode, language=language, workspace=workspace, output=output)
@@ -2102,7 +2106,7 @@ class App:
         gpu_runtime = gpu_target = arch = uuid = None
         if mode in {"tag", "all"}:
             if device not in ("cpu", "amd", "nvidia"):
-                return text(122, language=language)
+                return error_text(122, language=language)
             try:
                 if device == "amd":
                     gpu_runtime = self.rocm
@@ -2111,16 +2115,16 @@ class App:
                     gpu_runtime = self.nvidia
                     gpu_target, uuid = self.nvidia.resolve(gpu)
             except GpuError as error:
-                return text(error.message_id, language=language)
+                return error_text(error.message_id, language=language)
         with self.lock:
             if self.job_running:
-                return text(33, language=language)
+                return error_text(33, language=language)
             if self.review_worker is not None:
-                return "[314] " + text(314, language=language)
+                return error_text(314, language=language)
             try:
                 python = gpu_runtime.acquire(gpu_target, uuid) if gpu_runtime else None
             except GpuError as error:
-                return text(error.message_id, language=language)
+                return error_text(error.message_id, language=language)
             self.job_running = True
             self.job_result = None
             self.cancel_requested = False
@@ -2149,7 +2153,7 @@ class App:
             with self.lock:
                 self.job_running = False
                 self.job_mode = None
-            return text(239, language=language)
+            return error_text(239, language=language)
         return None
 
     def _run(self, mode, folders, language, tagging, *, output=None, gpu_usage=None):
@@ -2192,7 +2196,7 @@ class App:
                     break
         except OSError as error:
             code = 1
-            self.note(text(26, path=workspace.data or workspace.images, error=error, language=language))
+            self.note(error_text(26, path=workspace.data or workspace.images, error=error, language=language))
         except Exception:
             code = 1
             raise
@@ -2395,11 +2399,11 @@ class Handler(BaseHTTPRequestHandler):
     def _language(self):
         return read_lang(header=self.headers.get("Accept-Language", ""))
 
-    def _error_response(self, status, message):
-        return status, {"error": text(message, language=self._language())}
+    def _error_response(self, status, message_id, **values):
+        return status, {"error": error_text(message_id, language=self._language(), **values)}
 
-    def _error(self, status, message):
-        self._send(*self._error_response(status, message))
+    def _error(self, status, message_id, **values):
+        self._send(*self._error_response(status, message_id, **values))
 
     def _vault_owner(self):
         try:
@@ -2446,12 +2450,9 @@ class Handler(BaseHTTPRequestHandler):
                     options = migration_options(app.paths, payload)
                     response = (202, {"id": app.start_migration(options, self._language())})
                 except MigrationError as error:
-                    response = (409 if error.code in (239, 401) else 400,
-                                {"error": f"[{error.code}] " + text(error.code, language=self._language(), **error.values)})
+                    response = self._error_response(409 if error.code in (239, 401) else 400,
+                                                error.code, **error.values)
         self._send(*response)
-
-    def _duplicate_error(self, status, code, **values):
-        return status, {"error": f"[{code}] " + text(code, language=self._language(), **values)}
 
     def _review_duplicate(self, payload):
         scope = payload.get("scope", "")
@@ -2461,7 +2462,7 @@ class Handler(BaseHTTPRequestHandler):
                 or not isinstance(pair, list) or len(pair) != 6
                 or not all(isinstance(value, str) and value for value in pair)
                 or decision not in ("left", "both", "different", "right")):
-            return self._duplicate_error(400, 282)
+            return self._error_response(400, 282)
         with self.app.vault.lock:
             app = self._scoped_app(scope)
             if app is None:
@@ -2472,9 +2473,9 @@ class Handler(BaseHTTPRequestHandler):
                 app.queue_duplicate_review(pair, decision, self._language())
             except DuplicateError as error:
                 status = 409 if error.code in {284, 295} else 500
-                return self._duplicate_error(status, error.code, **error.values)
+                return self._error_response(status, error.code, **error.values)
             except sqlite3.Error as error:
-                return self._duplicate_error(500, 297, error=str(error))
+                return self._error_response(500, 297, error=str(error))
             return 202, {"ok": True}
 
     def _delete_image(self, payload):
@@ -2498,7 +2499,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.queue_image_deletion(path, revision, self._language())
             except DuplicateError as error:
                 status = 409 if error.code in (187, 188, 320) else 500
-                self._send(*self._duplicate_error(status, error.code, **error.values))
+                self._send(*self._error_response(status, error.code, **error.values))
                 return
             except ValueError:
                 self._error(404, 87)
@@ -2537,13 +2538,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise VaultError(173)
                     vault.close()
             except VaultError as error:
-                message = text(error.message_id, language=self._language(), **error.values)
+                message = error_text(error.message_id, language=self._language(), **error.values)
                 if error.detail:
                     message += "\n" + error.detail
                 self._send(409, {"error": message})
                 return
             except (OSError, ValueError) as error:
-                message = text(169 if path == "/api/vault/unlock" else 170, language=self._language())
+                message = error_text(169 if path == "/api/vault/unlock" else 170, language=self._language())
                 self._send(409, {"error": message + "\n" + str(error)})
                 return
             folder = vault.app.paths.start_folder if vault.app is not None else ""
@@ -2625,7 +2626,7 @@ class Handler(BaseHTTPRequestHandler):
                 if scope and self._scoped_app(scope) is not app:
                     response = self._error_response(409, 172)
                 else:
-                    response = (200, display, "image/png") if display else self._error_response(404, 87)
+                    response = (200, display, "image/png") if display else self._error_response(422, 410)
         self._send(*response)
 
     def _thumbnail_response(self, relative, scope, *, duplicates=False, expected_revision=None):
@@ -2645,7 +2646,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = file.relative_to(root).as_posix()
                 revision = image_revision(file)
                 if expected_revision is not None and expected_revision != revision:
-                    return self._duplicate_error(409, 284, path=name)
+                    return self._error_response(409, 284, path=name)
                 thumbnails = app.thumbnails or VaultThumbnails(Path(workspace.csv).parent)
                 cached = None
                 with suppress(OSError):
@@ -2659,7 +2660,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self._scoped_app(scope) is not app:
                     return self._error_response(409, 172)
                 if image_revision(file) != revision:
-                    raise ValueError(relative)
+                    return self._error_response(409, 284, path=name)
                 if preview is not None:
                     with suppress(OSError):
                         thumbnails.write(name, revision, preview)
@@ -2672,8 +2673,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise
                     return 200, preview, "image/webp"
             return 200, original, content_type(file)
-        except (OSError, ValueError):
+        except (FileNotFoundError, NotADirectoryError, ValueError):
             return self._error_response(404, 87)
+        except OSError as error:
+            return self._error_response(500, 411, error=error.strerror or str(error))
 
     def _file_response(self, path, query, app):
         workspace = app.paths
@@ -2686,13 +2689,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/duplicates":
             index = query.get("index", ["0"])[0]
             if not index.isascii() or not index.isdigit() or len(index) > 9:
-                return self._duplicate_error(400, 281)
+                return self._error_response(400, 281)
             try:
                 return 200, app.duplicate_page(int(index))
             except DuplicateError as error:
-                return self._duplicate_error(500, error.code, **error.values)
+                return self._error_response(500, error.code, **error.values)
             except sqlite3.Error as error:
-                return self._duplicate_error(500, 298, error=str(error))
+                return self._error_response(500, 298, error=str(error))
 
         try:
             if path == "/api/migration/folders":
@@ -2742,10 +2745,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not file.is_file() or file.suffix.lower() not in IMAGE_EXTS or in_output(file, excluded):
                     raise ValueError(rel)
                 if "revision" in query and image_revision(file) != query["revision"][0]:
-                    return self._duplicate_error(409, 284, path=rel)
+                    return self._error_response(409, 284, path=rel)
                 return 200, file.read_bytes(), content_type(file)
-        except (OSError, ValueError):
+        except (FileNotFoundError, NotADirectoryError, ValueError):
             return self._error_response(404, 87 if path in {"/api/tags", "/api/file"} else 86)
+        except OSError as error:
+            code = 411 if path == "/api/file" else 412 if path == "/api/tags" else 413
+            return self._error_response(500, code, error=error.strerror or str(error))
         return self._error_response(404, 88)
 
     def do_POST(self):
@@ -2990,7 +2996,7 @@ def main():
             try:
                 app.vault.close()
             except VaultError as error:
-                message = text(error.message_id, **error.values)
+                message = error_text(error.message_id, **error.values)
                 print(message + ("\n" + error.detail if error.detail else ""), flush=True)
 
 

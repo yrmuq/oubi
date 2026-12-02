@@ -196,10 +196,8 @@ def byte_progress(meter, filename="file", file_size=0):
             return False
 
         def update(self, n=1):
-            if base is not object:
-                super().update(n)
-            else:
-                self.n += float(n or 0)
+            # Disabled tqdm bars do not count updates.
+            self.n += float(n or 0)
             self._report()
 
         def _report(self):

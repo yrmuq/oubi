@@ -17,3 +17,6 @@ tests
 *.gif
 cache
 huggingface
+
+assets/logo.webp
+assets/screenshot.webp

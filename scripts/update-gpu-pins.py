@@ -20,6 +20,9 @@ ROCM_TAG = re.compile(r"rocm-(\d+\.\d+\.\d+)\.tar\.gz")
 
 
 def resolve(index, requirements, channel):
+    python_version = subprocess.check_output(
+        ["sh", str(DEPENDENCIES.parent / "scripts" / "python-base.sh"), "version"], text=True
+    ).strip()
     shared = [line.strip() for line in Path(REQUIREMENTS).read_text(encoding="utf-8").splitlines()
               if line.strip() and not line.lstrip().startswith("#")]
     with TemporaryDirectory() as temporary:
@@ -27,7 +30,7 @@ def resolve(index, requirements, channel):
         project.write_text(f"""[project]
 name = "oubi-wheel-resolution"
 version = "0"
-requires-python = "==3.12.*"
+requires-python = "=={python_version}.*"
 dependencies = {json.dumps([*shared, *requirements])}
 
 [tool.uv.sources]
@@ -44,7 +47,7 @@ url = {json.dumps(index)}
 """, encoding="utf-8")
         command = ["uv", "pip", "compile", str(project), "--directory", temporary,
                    "--constraint", str(DEPENDENCIES / "shared.txt"),
-                   "--python-version", "3.12", "--python-platform", "x86_64-manylinux_2_36",
+                   "--python-version", python_version, "--python-platform", "x86_64-manylinux_2_36",
                    "--index-strategy", "unsafe-best-match",
                    "--only-binary=:all:", "--no-header", "--no-annotate", "--no-strip-extras"]
         result = subprocess.run(command, text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
