@@ -92,7 +92,11 @@ Select a GPU in the header and click its `Install` button. The terminal shows th
 
 Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images. Stable releases are `X.Y.0` and publish `ghcr.io/yrmuq/oubi:latest`. Automated dependency prereleases use `X.Y.Z` with `Z > 0` and use their numbered tag. Development builds use `:dev`. All three channels run the web interface.
 
-The [Dependencies workflow](.github/workflows/deps.yml) updates the Python lock, resolves CPU and GPU wheel sets, verifies new Cryptomator CLI releases, updates its bundled Java libraries, and refreshes Debian and Alpine packages. The [security workflow](.github/workflows/security.yml) scans the published stable images daily and requests a dependency build for newly fixable high or critical findings. Set the optional repository Actions secret `OUBI_SECURITY_WEBHOOK` to an HTTPS Mattermost incoming webhook to receive scan alerts.
+Dependabot and the [weekly Trivy scan](.github/workflows/security.yml) start on Friday at 09:00 UTC (12:00 Moscow time). Trivy checks the repository and both container images from the selected `deps` commit. The scan lists every severity and marks findings without fixes. Dependency fixes go through pull requests against `deps` and are checked before merging. Set the optional `OUBI_SECURITY_WEBHOOK` Actions secret to an HTTPS Mattermost webhook to receive the scan summary.
+
+The [weekly prerelease workflow](.github/workflows/weekly-prerelease.yml) uses the `deps` commit at Friday 17:00 UTC (20:00 Moscow time). It publishes at most once per cutoff and skips weeks without changes. An interrupted or uncertain cutoff is reported and skipped. The first recorded cutoff establishes the comparison baseline.
+
+A stable release requires a fresh [pre-release scan](.github/workflows/security.yml) on the exact `dev` commit. Fixable High and Critical findings block the release. Both stable and prerelease publication use the same image digests that passed the scan.
 
 ### Docker
 

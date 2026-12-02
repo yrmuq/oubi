@@ -2,15 +2,16 @@ name: Dependencies
 
 on:
   push:
-    branches: [deps, main]
-  schedule:
-    - cron: '0 9 * * 5'
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      security_fingerprint:
-        description: Fingerprint of fixable findings in the published images
-        type: string
   workflow_call:
+    inputs:
+      scan_source:
+        description: Exact SHA from the weekly Trivy artifact
+        type: string
+        default: ''
+
+permissions: {}
 
 jobs:
   sync-main:
@@ -20,9 +21,9 @@ jobs:
       contents: write
     concurrency:
       group: oubi-dependency-updates
-      cancel-in-progress: false
+      queue: max
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
@@ -39,60 +40,38 @@ jobs:
       contents: write
       pull-requests: write
     concurrency:
-      group: oubi-dependency-updates
+      group: oubi-pin-refresh
       cancel-in-progress: false
     outputs:
       number: ${{ steps.update.outputs.number }}
+      fixes: ${{ steps.update.outputs.fixes }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
-      - name: Refresh dependency locks and the base system packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: ${{ inputs.scan_source != '' }}
+        with:
+          name: trivy-report-${{ inputs.scan_source }}
+          path: ${{ runner.temp }}/oubi-reports
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Verify and propose dependency changes against deps
         id: update
         env:
           GH_TOKEN: ${{ github.token }}
-          SECURITY_FINGERPRINT: ${{ inputs.security_fingerprint }}
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          sh scripts/sync-deps.sh
-          git fetch origin deps
-          git switch --detach origin/deps
-          report_dir=$(mktemp -d)
-          base=$(sh scripts/python-base.sh image)
-          docker run --rm -v "$report_dir:/report" "$base" \
-            python -m pip install --quiet --dry-run --ignore-installed --only-binary=:all: \
-            --index-url https://download.pytorch.org/whl/cpu --report /report/resolve.json torch torchvision
-          python3 scripts/update-torch-pins.py "$report_dir/resolve.json"
-          sh scripts/lock-cpu.sh
-          python3 scripts/update-gpu-pins.py
-          python3 scripts/cryptomator-cli.py update dependencies/cryptomator.json
-          python3 scripts/cryptomator-runtime.py update dependencies/cryptomator-runtime.json
-          if [[ -n "$SECURITY_FINGERPRINT" ]]; then
-            [[ $SECURITY_FINGERPRINT =~ ^[0-9a-f]{64}$ ]]
-            printf '%s\n' "$SECURITY_FINGERPRINT" > dependencies/security-refresh.txt
-            printf '%s %s\n' "$(date -u +%F)" "$SECURITY_FINGERPRINT" > dependencies/os-refresh.txt
-          else
-            date -u +%G-W%V > dependencies/os-refresh.txt
-          fi
-          if ! git diff --quiet -- dependencies; then
-            git add dependencies
-            git commit -m 'Refresh dependency locks and system packages'
-            branch="automation/dependencies-$(git rev-parse 'HEAD^{tree}')"
-            number=$(gh pr list --base deps --head "$branch" --json number --jq '.[0].number // empty')
-            if [[ -z $number ]]; then
-              if ! git ls-remote --exit-code origin "refs/heads/$branch"; then
-                git push origin "HEAD:refs/heads/$branch"
-              fi
-              number=$(gh api --method POST "repos/$GITHUB_REPOSITORY/pulls" \
-                -f base=deps -f head="$branch" -f title='Refresh dependency locks and system packages' \
-                -f body='Automated refresh of the dependency pins and system package inputs.' --jq .number)
-            fi
-            [[ $number =~ ^[1-9][0-9]*$ ]]
-            echo "number=$number" >> "$GITHUB_OUTPUT"
-          fi
+          SCAN_SOURCE: ${{ inputs.scan_source }}
+          REPORTS: ${{ runner.temp }}/oubi-reports
+          FIXES: ${{ runner.temp }}/security-plan.json
+        run: bash scripts/propose-dependencies.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ steps.update.outputs.fixes != '' }}
+        with:
+          name: ${{ steps.update.outputs.fixes }}
+          path: ${{ runner.temp }}/security-plan.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
 
   check-update:
     needs: update-pins
@@ -100,17 +79,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      packages: write
     uses: ./.github/workflows/dependency-pr.yml
     with:
       number: ${{ needs.update-pins.outputs.number }}
-
-  prerelease:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/deps' }}
-    permissions:
-      contents: write
-      packages: write
-    uses: ./.github/workflows/publish-image.yml
-    with:
-      channel: deps
-      ref: ${{ github.sha }}
+      fixes: ${{ needs.update-pins.outputs.fixes }}

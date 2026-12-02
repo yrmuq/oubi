@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1.7
-FROM python:3.12-slim-bookworm AS python-base
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS python-base
 FROM python-base AS cryptomator
 
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \

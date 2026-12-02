@@ -27,11 +27,11 @@ jobs:
       pull-requests: write
     concurrency:
       group: oubi-dependency-updates
-      cancel-in-progress: false
+      queue: max
     outputs:
       number: ${{ steps.route.outputs.number }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -48,7 +48,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      packages: write
     uses: ./.github/workflows/dependency-pr.yml
     with:
       number: ${{ needs.route.outputs.number }}

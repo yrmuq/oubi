@@ -55,6 +55,14 @@ def update(lock):
             if not re.fullmatch(r"[a-f0-9]{64}", checksum):
                 raise ValueError(f"Invalid Maven checksum for {name} {version}")
             entries.append({"group": group, "name": name, "version": version, "sha256": checksum})
+    if lock.is_file():
+        managed = {(entry["group"], entry["name"]): entry for entry in entries}
+        for entry in json.loads(lock.read_text(encoding="utf-8")):
+            key = (entry["group"], entry["name"])
+            current = managed.get(key)
+            if current is None or version_key(entry["version"]) > version_key(current["version"]):
+                managed[key] = entry
+        entries = list(managed.values())
     lock.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
 
 

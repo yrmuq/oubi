@@ -1,8 +1,11 @@
 name: Build and verify the Oubi containers
-description: Build the amd64 Oubi and TPM images once and test them together.
+description: Build and test both amd64 containers and optionally retain their OCI archives.
 inputs:
   labels:
     description: Optional OCI labels to apply to both images.
+    default: ''
+  archives:
+    description: Directory for OCI archives.
     default: ''
   oubi-ref:
     description: Immutable Oubi image to restore when resuming publication.
@@ -13,45 +16,62 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: docker/setup-buildx-action@v4
-    - uses: docker/build-push-action@v7
+    - name: Prepare OCI tooling
+      if: ${{ inputs.archives != '' }}
+      shell: bash
+      env:
+        ARCHIVES: ${{ inputs.archives }}
+      run: |
+        sh scripts/install-oci-tools.sh
+        mkdir -p "$ARCHIVES"
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      with:
+        driver-opts: image=moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
       if: ${{ inputs.oubi-ref == '' }}
       with:
         context: .
         platforms: linux/amd64
         pull: true
-        load: true
+        load: ${{ inputs.archives == '' }}
+        outputs: ${{ inputs.archives != '' && format('type=oci,dest={0}/oubi.tar', inputs.archives) || '' }}
+        provenance: false
+        sbom: false
         tags: oubi:smoke
         labels: ${{ inputs.labels }}
-        cache-from: type=gha,scope=oubi-linux-amd64
-        cache-to: type=gha,mode=max,scope=oubi-linux-amd64
-    - uses: docker/build-push-action@v7
+        cache-from: type=gha,scope=oubi-linux-amd64-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
+        cache-to: type=gha,mode=max,scope=oubi-linux-amd64-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
       if: ${{ inputs.tpm-ref == '' }}
       with:
         context: .
         file: tpm/Dockerfile
         platforms: linux/amd64
         pull: true
-        load: true
+        load: ${{ inputs.archives == '' }}
+        outputs: ${{ inputs.archives != '' && format('type=oci,dest={0}/tpm.tar', inputs.archives) || '' }}
+        provenance: false
+        sbom: false
         tags: oubi-tpm:smoke
         labels: ${{ inputs.labels }}
-        cache-from: type=gha,scope=oubi-tpm-linux-amd64
-        cache-to: type=gha,mode=max,scope=oubi-tpm-linux-amd64
-    - name: Restore previously uploaded images
-      if: ${{ inputs.oubi-ref != '' || inputs.tpm-ref != '' }}
+        cache-from: type=gha,scope=oubi-tpm-linux-amd64-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
+        cache-to: type=gha,mode=max,scope=oubi-tpm-linux-amd64-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
+    - name: Load the exact archives for startup checks
+      if: ${{ inputs.archives != '' }}
       shell: bash
       env:
+        ARCHIVES: ${{ inputs.archives }}
         OUBI_REF: ${{ inputs.oubi-ref }}
         TPM_REF: ${{ inputs.tpm-ref }}
       run: |
         if [[ -n $OUBI_REF ]]; then
-          docker pull "$OUBI_REF"
-          docker tag "$OUBI_REF" oubi:smoke
+          skopeo copy --preserve-digests "docker://$OUBI_REF" "oci-archive:$ARCHIVES/oubi.tar"
         fi
         if [[ -n $TPM_REF ]]; then
-          docker pull "$TPM_REF"
-          docker tag "$TPM_REF" oubi-tpm:smoke
+          skopeo copy --preserve-digests "docker://$TPM_REF" "oci-archive:$ARCHIVES/tpm.tar"
         fi
+        skopeo copy "oci-archive:$ARCHIVES/oubi.tar" docker-daemon:oubi:smoke
+        skopeo copy "oci-archive:$ARCHIVES/tpm.tar" docker-daemon:oubi-tpm:smoke
     - name: Test with the candidate's Python and installed packages
       shell: bash
       run: |

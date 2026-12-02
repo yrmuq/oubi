@@ -12,6 +12,7 @@ on:
 jobs:
   publish:
     permissions:
+      actions: read
       contents: write
       packages: write
     uses: ./.github/workflows/publish-image.yml

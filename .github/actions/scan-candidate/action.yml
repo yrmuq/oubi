@@ -1,0 +1,39 @@
+name: Scan Oubi candidates with Trivy
+description: Scan source and the OCI archives using fresh databases.
+inputs:
+  sha:
+    description: Source commit expected in both images.
+    required: true
+  version:
+    description: Version expected in both images.
+    required: true
+  archives:
+    description: Directory containing both OCI archives.
+    required: true
+  reports:
+    description: Directory for Trivy findings and manifest digests.
+    required: true
+  block:
+    description: Fail on fixable high or critical findings.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      with:
+        version: v0.77.0
+        cache: false
+    - name: Scan source and both linux/amd64 images
+      shell: bash
+      env:
+        SOURCE_SHA: ${{ inputs.sha }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        ARCHIVES: ${{ inputs.archives }}
+        REPORTS: ${{ inputs.reports }}
+      run: bash scripts/scan-candidates.sh
+    - name: Write all findings and evaluate the gate
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        BLOCK_FIXABLE: ${{ inputs.block }}
+      run: python3 scripts/report-vulnerabilities.py "$REPORTS" "$BLOCK_FIXABLE"
