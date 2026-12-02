@@ -20,6 +20,10 @@ spec = spec_from_file_location("report_vulnerabilities", Path(__file__).with_nam
 REPORT = module_from_spec(spec)
 spec.loader.exec_module(REPORT)
 
+registry_spec = spec_from_file_location("registry_pins", Path(__file__).with_name("refresh-tool-pins.py"))
+REGISTRY = module_from_spec(registry_spec)
+registry_spec.loader.exec_module(REGISTRY)
+
 
 @lru_cache(maxsize=None)
 def download(url):
@@ -90,10 +94,34 @@ done
     return {package_platform(selected[int(index)]) for index in indexes}
 
 
+def wheel_platform(filename):
+    stem, sep, suffix = filename.rpartition(".")
+    if suffix != "whl" or not sep:
+        return False
+    _, python_tags, abi, platform_tags = stem.rsplit("-", 3)
+    version = re.search(r"python:(\d+)\.(\d+)", image("Dockerfile", "python-base"))
+    major, minor = version.groups()
+    for tag in python_tags.split("."):
+        if tag in {f"cp{major}{minor}", f"py{major}", f"py{major}{minor}"}:
+            break
+        if abi == "abi3" and re.fullmatch(rf"cp{major}[0-9]+", tag) and int(tag[3:]) <= int(minor):
+            break
+    else:
+        return False
+    for platform in platform_tags.split("."):
+        if platform in {"any", "linux_x86_64"}:
+            return True
+        baseline = re.fullmatch(r"manylinux_(\d+)_(\d+)_x86_64", platform)
+        if baseline and tuple(map(int, baseline.groups())) <= (2, 36):
+            return True
+        if platform in {"manylinux1_x86_64", "manylinux2010_x86_64", "manylinux2014_x86_64"}:
+            return True
+    return False
+
 def python_fix(row):
     for version in versions(row):
         raw = download(f"https://pypi.org/pypi/{quote(row['name'], safe='')}/{quote(version, safe='')}/json")
-        if raw and any(file["packagetype"] == "bdist_wheel" and not file.get("yanked")
+        if raw and any(file["packagetype"] == "bdist_wheel" and wheel_platform(file["filename"]) and not file.get("yanked")
                        for file in json.loads(raw)["urls"]):
             return version
     return ""
@@ -104,8 +132,13 @@ def java_fix(row):
     if not separator or not NAME.fullmatch(group) or not NAME.fullmatch(name):
         return None
     for version in versions(row):
-        if version.split(".", 1)[0] != row["installed"].split(".", 1)[0]:
+        if not re.fullmatch(r"\d+(?:\.\d+)+(?:-jre|-android)?", version) or \
+                version.split(".", 1)[0] != row["installed"].split(".", 1)[0]:
             continue
+        if row["installed"].endswith("-jre"):
+            version = version.removesuffix("-android")
+            if not version.endswith("-jre"):
+                version += "-jre"
         url = f"{MAVEN}/{group.replace('.', '/')}/{name}/{version}/{name}-{version}.jar"
         raw = download(url)
         if raw:
@@ -127,10 +160,31 @@ def go_fix(row):
     return ""
 
 
+def go_toolchain_fix(row):
+    base = image("tpm/Dockerfile", "build")
+    match = re.fullmatch(r"golang:(\d+\.\d+\.\d+)(-alpine[\d.]+)@sha256:[a-f0-9]{64}", base)
+    if not match:
+        return None
+    deployed, alpine = match.groups()
+    for version in versions(row):
+        version = version.removeprefix("go").removeprefix("v")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version) or \
+                version.rsplit(".", 1)[0] != deployed.rsplit(".", 1)[0]:
+            continue
+        try:
+            replacement = REGISTRY.digest("library/golang", version + alpine).removeprefix("library/")
+        except HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
+        return version, replacement
+    return None
+
 def verify(report):
     rows = [row for row in report["findings"] if REPORT.fixable(row) and (NAME.fullmatch(row["name"]) or GO_MODULE.fullmatch(row["name"]))]
     os_matches = os_fixes(rows, "debian") | os_fixes(rows, "alpine")
     verified, java, modules, wheels = [], {}, {}, {}
+    go_base = None
     for row in rows:
         kind, name = row["type"], row["name"]
         if package_platform(row) in os_matches:
@@ -141,10 +195,14 @@ def verify(report):
         elif kind in {"jar", "pom"} and (fixed := java_fix(row)):
             java[name] = fixed
             verified.append(row)
+        elif kind == "gobinary" and name == "stdlib" and (toolchain := go_toolchain_fix(row)):
+            if go_base is None or tuple(map(int, toolchain[0].split("."))) > tuple(map(int, go_base[0].split("."))):
+                go_base = toolchain
+            verified.append(row)
         elif kind in {"gomod", "gobinary"} and (fixed := go_fix(row)):
             modules[name] = fixed
             verified.append(row)
-    return verified, java, modules, wheels
+    return verified, java, modules, wheels, go_base
 
 
 def main(raw, source, plan_file):
@@ -152,9 +210,9 @@ def main(raw, source, plan_file):
     report = REPORT.findings(directory)
     if report["source"] != source or report != json.loads((directory / "findings.json").read_text()):
         raise ValueError("The scan artifact does not match the selected deps commit")
-    verified, java, modules, wheels = verify(report)
+    verified, java, modules, wheels, go_base = verify(report)
     plan_file.write_text(json.dumps({"source": source, "findings": verified, "java": java,
-                                     "go": modules, "python": wheels}, indent=2) + "\n")
+                                     "go": modules, "python": wheels, "go_base": go_base}, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         pending = [row for row in report["findings"] if REPORT.fixable(row) and row not in verified]
         print(f"\nVerified released fixes: {len(verified)}. Findings awaiting a compatible source: {len(pending)}.", file=summary)

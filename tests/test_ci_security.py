@@ -54,3 +54,10 @@ class SecurityPolicyTests(unittest.TestCase):
         with patch.dict(select.__globals__, {"now": lambda: moment, "remote_commit": remote,
                                               "checkpoint": lambda cutoff: "before"}):
             self.assertEqual(select(moment)[0], "")
+
+    def test_pypi_fix_requires_a_wheel_for_the_container_platform(self):
+        compatible = script("triage-security.py")["wheel_platform"]
+        self.assertTrue(compatible("demo-1.0-py3-none-any.whl"))
+        self.assertTrue(compatible("demo-1.0-cp311-abi3-manylinux_2_36_x86_64.whl"))
+        self.assertFalse(compatible("demo-1.0-cp312-cp312-manylinux_2_40_x86_64.whl"))
+        self.assertFalse(compatible("demo-1.0-cp312-cp312-macosx_12_0_arm64.whl"))

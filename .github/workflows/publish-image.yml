@@ -26,7 +26,6 @@ jobs:
       labels: ${{ steps.plan.outputs.labels }}
       oubi_ref: ${{ steps.plan.outputs.oubi_ref }}
       tpm_ref: ${{ steps.plan.outputs.tpm_ref }}
-      audit: ${{ steps.audit.outputs.enabled }}
     env:
       IMAGE: ghcr.io/yrmuq/oubi
       CHANNEL: ${{ inputs.channel }}
@@ -42,14 +41,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-image.sh prepare
-      - name: Audit changes to Trivy on the development build
-        id: audit
-        if: ${{ inputs.channel == 'dev' && steps.plan.outputs.source != '' }}
-        run: |
-          if ! git diff --quiet HEAD^ HEAD -- .github/actions/scan-candidate/ .github/workflows/security.yml \
-              scripts/scan-candidates.sh scripts/report-vulnerabilities.py scripts/image-manifest.py; then
-            echo 'enabled=true' >> "$GITHUB_OUTPUT"
-          fi
 
   build:
     needs: prepare
@@ -90,7 +81,6 @@ jobs:
 
   scan:
     needs: [prepare, build]
-    if: ${{ inputs.channel != 'dev' || needs.prepare.outputs.audit == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -129,7 +119,6 @@ jobs:
 
   publish:
     needs: [prepare, build, scan]
-    if: ${{ !cancelled() && needs.build.result == 'success' && ((inputs.channel == 'dev' && needs.prepare.outputs.audit != 'true') || needs.scan.result == 'success') }}
     runs-on: ubuntu-latest
     concurrency:
       group: oubi-publish
@@ -155,7 +144,6 @@ jobs:
           name: candidates-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-candidates
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: ${{ inputs.channel != 'dev' }}
         with:
           name: scanned-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-reports

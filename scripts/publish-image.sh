@@ -337,10 +337,8 @@ publish() {
         current=$(branch_head main)
         [[ $current == "$SOURCE_SHA" || $current == "$(git rev-parse HEAD^)" ]]
     fi
-    if [[ $channel != dev ]]; then
-        [[ $(cat "$REPORTS/source") == "$SOURCE_SHA" ]]
-        (cd "$ARCHIVES" && sha256sum --strict -c "$REPORTS/archives.sha256")
-    fi
+    [[ $(cat "$REPORTS/source") == "$SOURCE_SHA" ]]
+    (cd "$ARCHIVES" && sha256sum --strict -c "$REPORTS/archives.sha256")
     alias="sha-$SOURCE_SHA"
     if [[ $channel == deps ]]; then
         reserve_weekly
@@ -348,9 +346,7 @@ publish() {
     fi
     for variant in oubi tpm; do
         digest=$(python3 scripts/image-manifest.py "$ARCHIVES/$variant.tar" "$SOURCE_SHA" "$RELEASE_VERSION")
-        if [[ $channel != dev ]]; then
-            [[ $(cat "$REPORTS/$variant.digest") == "$digest" ]]
-        fi
+        [[ $(cat "$REPORTS/$variant.digest") == "$digest" ]]
         local prefix=""
         if [[ $variant == tpm ]]; then
             prefix="tpm-"

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Reuse a PR only when it already contains the same changes to the dependency inputs.
-mapfile -t paths < <(git diff --name-only HEAD^ HEAD -- dependencies tpm/go.mod tpm/go.sum \
-    ':!dependencies/security-refresh.txt' ':!dependencies/os-refresh.txt')
+mapfile -t paths < <(git diff --name-only HEAD^ HEAD -- dependencies tpm/go.mod tpm/go.sum Dockerfile tpm/Dockerfile .github/actions \
+    ':!dependencies/security-refresh.txt')
 if (("${#paths[@]}" == 0)); then
     exit 0
 fi
