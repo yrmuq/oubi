@@ -25,7 +25,7 @@ lookup_digest() {
 }
 
 prepare() {
-    local base source version ref available published tag candidate status version_commit dev_parent extra_parent parents
+    local base source version ref available published tag candidate status version_commit dev_parent extra_parent parents digest oubi_ref="" tpm_ref=""
     local -a candidates=() tags=() tpm_tags=() registry_versions=()
     base=$(git rev-parse HEAD)
     source=$base
@@ -103,7 +103,12 @@ prepare() {
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
     for tag in "${candidates[@]}"; do
         for candidate in "$tag" "tpm-$tag"; do
-            if lookup_digest "$image:$candidate" >/dev/null; then
+            if digest=$(lookup_digest "$image:$candidate"); then
+                if [[ $candidate == "$tag" ]]; then
+                    oubi_ref="$image@$digest"
+                else
+                    tpm_ref="$image@$digest"
+                fi
                 continue
             else
                 status=$?
@@ -117,7 +122,7 @@ prepare() {
         done
     done
     {
-        printf 'version=%s\nsource=%s\n' "$version" "$source"
+        printf 'version=%s\nsource=%s\noubi_ref=%s\ntpm_ref=%s\n' "$version" "$source" "$oubi_ref" "$tpm_ref"
         printf 'tags<<EOF\n'
         if (("${#tags[@]}")); then printf '%s\n' "${tags[@]}"; fi
         printf 'EOF\ntpm_tags<<EOF\n'
@@ -285,8 +290,31 @@ finish() {
     esac
 }
 
+publish() {
+    local tag
+    case $channel in
+        dev|deps)
+            [[ $(branch_head "$channel") == "$SOURCE_SHA" ]] || return 0
+            ;;
+    esac
+    if [[ $channel == deps ]]; then
+        git push origin "$SOURCE_SHA:refs/tags/v$RELEASE_VERSION"
+    fi
+    while IFS= read -r tag; do
+        [[ -n $tag ]] || continue
+        docker tag oubi:smoke "$tag"
+        docker push "$tag"
+    done <<< "$IMAGE_TAGS"
+    while IFS= read -r tag; do
+        [[ -n $tag ]] || continue
+        docker tag oubi-tpm:smoke "$tag"
+        docker push "$tag"
+    done <<< "$TPM_TAGS"
+    finish
+}
+
 case ${1:?} in
     prepare) prepare ;;
-    finish) finish ;;
+    publish) publish ;;
     *) exit 2 ;;
 esac

@@ -14,6 +14,8 @@ huggingface/
 *.png
 !assets/oubi-*.png
 *.webp
+!assets/logo.webp
+!assets/screenshot.webp
 *.bmp
 *.gif
 !docs/**

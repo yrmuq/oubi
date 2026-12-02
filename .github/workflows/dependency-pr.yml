@@ -1,0 +1,120 @@
+name: Check and merge a dependency update
+
+on:
+  workflow_call:
+    inputs:
+      number:
+        required: true
+        type: string
+
+jobs:
+  checks:
+    name: Test the dependency merge candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: oubi-dependency-pr-${{ inputs.number }}
+      cancel-in-progress: true
+    outputs:
+      head: ${{ steps.candidate.outputs.head }}
+      base: ${{ steps.candidate.outputs.base }}
+      branch: ${{ steps.candidate.outputs.branch }}
+    steps:
+      - name: Identify the current dependency candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.number }}
+        run: |
+          [[ $PR =~ ^[1-9][0-9]*$ ]]
+          data=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .state == "open" and (.draft | not) and .base.ref == "deps" and
+            .head.repo.full_name == $repo and
+            ((.user.login == "dependabot[bot]" and (.head.ref | startswith("dependabot/"))) or
+             (.user.login == "github-actions[bot]" and
+               (.head.ref | test("^automation/(dependencies-[a-f0-9]{40}|security-[0-9]+-[a-f0-9]{40})$"))))
+          ' <<<"$data" >/dev/null
+          jq -r '"head=\(.head.sha)\nbase=\(.base.sha)\nbranch=\(.head.ref)"' <<<"$data" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ inputs.number }}/merge
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the candidate contains the expected PR and base
+        env:
+          HEAD_SHA: ${{ steps.candidate.outputs.head }}
+          BASE_SHA: ${{ steps.candidate.outputs.base }}
+        run: |
+          [[ $(git rev-parse 'HEAD^1') == "$BASE_SHA" ]]
+          [[ $(git rev-parse 'HEAD^2') == "$HEAD_SHA" ]]
+      - uses: ./.github/actions/build-candidate
+
+  merge:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: oubi-dependency-updates
+      cancel-in-progress: false
+    outputs:
+      ref: ${{ steps.merge.outputs.ref }}
+    steps:
+      - name: Merge only the checked candidate
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.number }}
+          HEAD_SHA: ${{ needs.checks.outputs.head }}
+          BASE_SHA: ${{ needs.checks.outputs.base }}
+        run: |
+          data=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          if ! jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" '
+            .state == "open" and (.draft | not) and .base.ref == "deps" and
+            .head.sha == $head and .base.sha == $base
+          ' <<<"$data" >/dev/null; then
+            echo "PR or dependency base changed while checks ran. Recheck before merging." >&2
+            exit 1
+          fi
+          ref=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
+            -f sha="$HEAD_SHA" -f merge_method=merge --jq 'select(.merged) | .sha')
+          [[ $ref =~ ^[a-f0-9]{40}$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Remove the merged branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ needs.checks.outputs.branch }}
+          HEAD_SHA: ${{ needs.checks.outputs.head }}
+        run: |
+          ref="refs/heads/$HEAD_REF"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$HEAD_REF" \
+            | jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ $current == "$HEAD_SHA" ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/$ref"
+          fi
+      - name: Reconcile the original security PR
+        if: ${{ startsWith(needs.checks.outputs.branch, 'automation/security-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ needs.checks.outputs.branch }}
+        run: |
+          name=${HEAD_REF#automation/security-}
+          number=${name%-*}
+          gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" \
+            -f event_type=oubi-reconcile-security-pr -F "client_payload[number]=$number"
+
+  prerelease:
+    needs: merge
+    if: ${{ !cancelled() && needs.merge.outputs.ref != '' }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      channel: deps
+      ref: ${{ needs.merge.outputs.ref }}

@@ -2,6 +2,8 @@ import json
 import os
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from oubi_files import sidecar_path
 from oubi_web import (
     App,
+    Handler,
     TAG_SCAN_EVENT,
     absolute_folders,
     first_character,
@@ -70,6 +73,22 @@ class WebTests(unittest.TestCase):
         self.assertEqual(parse_progress("Sorting: 25 of 100")["percent"], 25)
         self.assertEqual(parse_progress("Now: tagging a.jpg (1 of 2).")["step"], "Now: tagging a.jpg (1 of 2).")
         self.assertEqual(parse_progress("Сейчас: размечаю a.jpg.")["step"], "Сейчас: размечаю a.jpg.")
+
+    def test_file_missing_and_read_failure_have_distinct_codes(self):
+        handler = Handler.__new__(Handler)
+        with TemporaryDirectory() as directory:
+            workspace = SimpleNamespace(images=directory, output=directory, excluded=None)
+            app = SimpleNamespace(paths=workspace)
+            query = {"path": ["image.jpg"]}
+            with patch.object(handler, "_language", return_value="ru"):
+                status, payload = handler._file_response("/api/file", query, app)
+                self.assertEqual(status, 404)
+                self.assertTrue(payload["error"].startswith("[87] "))
+                (Path(directory) / "image.jpg").touch()
+                with patch.object(Path, "read_bytes", side_effect=PermissionError(13, "Permission denied")):
+                    status, payload = handler._file_response("/api/file", query, app)
+                self.assertEqual(status, 500)
+                self.assertEqual(payload["error"], "[411] Не удалось прочитать файл изображения: Permission denied")
 
     def test_tag_waits_for_the_model_and_a_free_job(self):
         self.assertIsNone(reject_reason("ready", False, "tag"))
@@ -138,7 +157,7 @@ class WebTests(unittest.TestCase):
             paths, error = absolute_folders(["pack"], base)
             self.assertIsNone(error)
             self.assertEqual(paths, [str(folder.resolve())])
-            self.assertEqual(absolute_folders([], base, language="ru")[1], "Нужно выбрать папки.")
+            self.assertEqual(absolute_folders([], base, language="ru")[1], "[85] Нужно выбрать папки.")
             (base / "b.jpg").write_bytes(b"jpg")
             self.assertEqual(folder_names(base / "empty" if False else base), ["pack"])
             only = base / "loose"
