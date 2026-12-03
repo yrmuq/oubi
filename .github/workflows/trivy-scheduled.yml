@@ -1,0 +1,43 @@
+name: Weekly dependency Trivy scan
+
+on:
+  schedule:
+    - cron: '0 9 * * 5'
+
+permissions: {}
+
+jobs:
+  scan:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/trivy.yml
+    with:
+      source: deps
+
+  triage:
+    needs: scan
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/deps.yml
+    with:
+      scan_source: ${{ needs.scan.outputs.source }}
+
+  notify:
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: trivy-report-${{ needs.scan.outputs.source }}
+          path: ${{ runner.temp }}/oubi-reports
+      - name: Send the optional report summary
+        env:
+          OUBI_SECURITY_WEBHOOK: ${{ secrets.OUBI_SECURITY_WEBHOOK }}
+          REPORT: ${{ runner.temp }}/oubi-reports/findings.json
+        run: python3 scripts/notify-security.py "$REPORT"

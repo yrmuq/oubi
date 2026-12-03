@@ -14,6 +14,9 @@ if [[ -n $SCAN_SOURCE ]]; then
     python3 scripts/triage-security.py "$REPORTS" "$SCAN_SOURCE" "$FIXES"
 fi
 git switch --detach origin/deps
+if [[ -n $SCAN_SOURCE && $(git rev-parse HEAD) == "$SCAN_SOURCE" && -f $REPORTS/remaining-waivers.yaml ]]; then
+    cp "$REPORTS/remaining-waivers.yaml" .trivyignore.yaml
+fi
 security_request=false
 if [[ -f $FIXES ]] && jq -e '.findings | length > 0' "$FIXES" >/dev/null; then
     security_request=true
@@ -48,9 +51,7 @@ else
     sh scripts/lock-cpu.sh
 fi
 python3 scripts/update-gpu-pins.py
-python3 scripts/refresh-tool-pins.py
-
-if git diff --quiet -- dependencies tpm/go.mod tpm/go.sum Dockerfile tpm/Dockerfile .github/actions; then
+if git diff --quiet -- dependencies tpm/go.mod tpm/go.sum Dockerfile tpm/Dockerfile .trivyignore.yaml; then
     if $security_request; then
         echo 'The confirmed findings require changes outside the candidate pins.' >> "$GITHUB_STEP_SUMMARY"
     fi
@@ -59,7 +60,7 @@ fi
 if $security_request; then
     jq '{source,findings}' "$FIXES" > dependencies/security-refresh.txt
 fi
-git add dependencies tpm/go.mod tpm/go.sum Dockerfile tpm/Dockerfile .github/actions
+git add dependencies tpm/go.mod tpm/go.sum Dockerfile tpm/Dockerfile .trivyignore.yaml
 git commit -m 'Refresh dependency locks and system packages'
 branch="automation/dependencies-$(git rev-parse 'HEAD^{tree}')"
 number=$(gh pr list --base deps --head "$branch" --json number --jq '.[0].number // empty')

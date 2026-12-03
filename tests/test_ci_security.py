@@ -38,6 +38,26 @@ class SecurityPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "oubi: incomplete"):
                 findings(reports)
 
+    def test_native_waiver_filters_the_gate_and_keeps_the_full_report(self):
+        reporting = script("report-vulnerabilities.py")
+        with tempfile.TemporaryDirectory() as path:
+            reports = Path(path)
+            gate = reports / "gate"
+            gate.mkdir()
+            (reports / "source").write_text("a" * 40 + "\n")
+            for target in ("repository", "oubi", "tpm"):
+                base = '{"SchemaVersion":2,"ArtifactName":"candidate","Results":[{"Target":"packages","Type":"debian"%s}]}'
+                finding = (',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1",'
+                           '"PkgName":"demo","InstalledVersion":"1","FixedVersion":"2","Severity":"HIGH"}]')
+                (reports / f"{target}.json").write_text(base % (finding if target == "oubi" else ""))
+                (gate / f"{target}.json").write_text(base % "")
+            report = reporting["findings"](reports)
+            self.assertEqual(len(report["findings"]), 1)
+            self.assertEqual(reporting["eligible_findings"](reports, report), [])
+            (gate / "tpm.json").write_text(base % finding)
+            with self.assertRaisesRegex(ValueError, "must be a subset"):
+                reporting["eligible_findings"](reports, report)
+
     def test_friday_cutoff_applies_before_and_after_a_late_runner(self):
         cutoff_at = script("deps-cutoff.py")["cutoff_at"]
         self.assertEqual(cutoff_at(datetime.fromisoformat("2026-12-04T16:59:59+00:00")).day, 27)

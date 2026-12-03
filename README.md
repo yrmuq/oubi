@@ -92,15 +92,17 @@ Select a GPU in the header and click its `Install` button. The terminal shows th
 
 Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images. Stable releases are `X.Y.0` and publish `ghcr.io/yrmuq/oubi:latest`. Automated dependency prereleases use `X.Y.Z` with `Z > 0` and use their numbered tag. Development builds use `:dev`. All three channels run the web interface.
 
-Dependabot and the [weekly Trivy scan](.github/workflows/security.yml) start on Friday at 09:00 UTC (12:00 Moscow time). Trivy checks the repository and both container images from the selected `deps` commit. The scan lists every severity and marks findings without fixes. Dependency fixes go through pull requests against `deps` and are checked before merging. Set the optional `OUBI_SECURITY_WEBHOOK` Actions secret to an HTTPS Mattermost webhook to receive the scan summary.
+Dependabot and the [weekly Trivy scan](.github/workflows/trivy-scheduled.yml) start on Friday at 09:00 UTC (12:00 Moscow time). Trivy checks the repository and both container images from the selected `deps` commit. The scan lists every severity and marks findings without fixes. Dependency fixes go through pull requests against `deps` and are checked before merging. Set the optional `OUBI_SECURITY_WEBHOOK` Actions secret to an HTTPS Mattermost webhook to receive the scan summary.
 
 The [weekly prerelease workflow](.github/workflows/weekly-prerelease.yml) uses the `deps` commit at Friday 17:00 UTC (20:00 Moscow time). It publishes at most once per cutoff and skips weeks without changes. An interrupted or uncertain cutoff is reported and skipped. The first recorded cutoff establishes the comparison baseline.
 
-A stable release requires a fresh [pre-release scan](.github/workflows/security.yml) on the exact `dev` commit. Fixable High and Critical findings block the release. Both stable and prerelease publication use the same image digests that passed the scan.
+A stable release requires a fresh [pre-release scan](.github/workflows/trivy.yml) on the exact `dev` commit. Fixable High and Critical findings block the release unless an explicitly approved, applicable waiver is active. Each waiver in `.trivyignore.yaml` names the advisory, scopes it to the affected path or package, includes a reason, and expires within 30 days. The report retains waived findings, and the weekly updater proposes removing obsolete waivers. Stable and prerelease publication use the image digests that passed the scan.
 
 ### Docker
 
-Put the [Compose file](docker-compose.yml) and the [environment example](.env.example) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The example uses `OUBI_CHANNEL=dev`. Set `OUBI_CHANNEL=latest` for the stable image.
+Put the [Compose file](docker-compose.yml) and the [environment example](.env.example) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.
+
+To update a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files. For development builds, use `:dev` and `:tpm-dev`.
 
 Create the host directories for `/data`, `/cache`, and `/output`, and give your configured container user write access. The user also needs write access to the source folder when writing sidecars or moving originals.
 
