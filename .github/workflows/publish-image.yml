@@ -70,7 +70,7 @@ jobs:
           labels: ${{ needs.prepare.outputs.labels }}
           oubi-ref: ${{ needs.prepare.outputs.oubi_ref }}
           tpm-ref: ${{ needs.prepare.outputs.tpm_ref }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidates-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-candidates/*.tar
@@ -90,7 +90,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: candidates-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-candidates
@@ -108,7 +108,7 @@ jobs:
           archives: ${{ runner.temp }}/oubi-candidates
           reports: ${{ runner.temp }}/oubi-reports
           block: ${{ inputs.channel != 'dev' }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: scanned-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
@@ -139,11 +139,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: ${{ inputs.channel != 'dev' }}
       - run: bash scripts/publish-image.sh stage
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: candidates-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-candidates
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: scanned-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
           path: ${{ runner.temp }}/oubi-reports
