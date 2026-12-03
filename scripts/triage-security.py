@@ -20,7 +20,7 @@ spec = spec_from_file_location("report_vulnerabilities", Path(__file__).with_nam
 REPORT = module_from_spec(spec)
 spec.loader.exec_module(REPORT)
 
-registry_spec = spec_from_file_location("registry_pins", Path(__file__).with_name("refresh-tool-pins.py"))
+registry_spec = spec_from_file_location("registry_pins", Path(__file__).with_name("registry-digest.py"))
 REGISTRY = module_from_spec(registry_spec)
 registry_spec.loader.exec_module(REGISTRY)
 
@@ -210,11 +210,14 @@ def main(raw, source, plan_file):
     report = REPORT.findings(directory)
     if report["source"] != source or report != json.loads((directory / "findings.json").read_text()):
         raise ValueError("The scan artifact does not match the selected deps commit")
-    verified, java, modules, wheels, go_base = verify(report)
+    if not (directory / "waivers.json").is_file():
+        raise ValueError("The weekly scan is missing its waiver review")
+    eligible = REPORT.eligible_findings(directory, report)
+    verified, java, modules, wheels, go_base = verify({"findings": eligible})
     plan_file.write_text(json.dumps({"source": source, "findings": verified, "java": java,
                                      "go": modules, "python": wheels, "go_base": go_base}, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        pending = [row for row in report["findings"] if REPORT.fixable(row) and row not in verified]
+        pending = [row for row in eligible if REPORT.fixable(row) and row not in verified]
         print(f"\nVerified released fixes: {len(verified)}. Findings awaiting a compatible source: {len(pending)}.", file=summary)
         for row in pending:
             print(f"- {REPORT.summary_cell(row['advisory'])} / {REPORT.summary_cell(row['name'])}"

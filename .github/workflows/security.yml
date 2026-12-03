@@ -1,129 +1,19 @@
-name: Trivy security scan
-run-name: ${{ inputs.pre_release && format('Pre-release Trivy {0}', inputs.pre_release) || 'Weekly dependency Trivy scan' }}
+name: Pre-release Trivy transition
+run-name: Pre-release Trivy ${{ inputs.pre_release }}
 
 on:
-  schedule:
-    - cron: '0 9 * * 5'
   workflow_dispatch:
     inputs:
       pre_release:
-        description: Exact dev SHA to gate a stable release
+        description: Exact dev SHA to gate the first release with trivy.yml
         required: true
         type: string
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  select:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      source: ${{ steps.target.outputs.source }}
-      version: ${{ steps.target.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'deps' || github.sha }}
-          persist-credentials: false
-      - name: Record the exact scan source
-        id: target
-        env:
-          REQUESTED: ${{ inputs.pre_release }}
-        run: |
-          source=$(git rev-parse HEAD)
-          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            [[ $GITHUB_REF == refs/heads/dev && $REQUESTED == "$source" ]]
-          fi
-          version=$(cat VERSION)
-          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          printf 'source=%s\nversion=%s\n' "$source" "$version" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: select
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.select.outputs.source }}
-          persist-credentials: false
-      - uses: ./.github/actions/build-candidate
-        with:
-          archives: ${{ runner.temp }}/oubi-candidates
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ needs.select.outputs.source }}
-            org.opencontainers.image.version=${{ needs.select.outputs.version }}
-            org.opencontainers.image.licenses=GPL-3.0-only
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: trivy-candidates-${{ needs.select.outputs.source }}
-          path: ${{ runner.temp }}/oubi-candidates/*.tar
-          compression-level: 0
-          retention-days: 2
-          if-no-files-found: error
-          overwrite: true
-
   scan:
-    needs: [select, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.select.outputs.source }}
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: trivy-candidates-${{ needs.select.outputs.source }}
-          path: ${{ runner.temp }}/oubi-candidates
-      - uses: ./.github/actions/scan-candidate
-        with:
-          sha: ${{ needs.select.outputs.source }}
-          version: ${{ needs.select.outputs.version }}
-          archives: ${{ runner.temp }}/oubi-candidates
-          reports: ${{ runner.temp }}/oubi-reports
-          block: ${{ github.event_name == 'workflow_dispatch' }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ !cancelled() }}
-        with:
-          name: trivy-report-${{ needs.select.outputs.source }}
-          path: ${{ runner.temp }}/oubi-reports
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-  triage:
-    needs: [select, scan]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.scan.result == 'success' }}
-    permissions:
-      contents: write
-      pull-requests: write
-    uses: ./.github/workflows/deps.yml
+    uses: ./.github/workflows/trivy.yml
     with:
-      scan_source: ${{ needs.select.outputs.source }}
-
-  notify:
-    needs: [select, scan]
-    if: ${{ github.event_name == 'schedule' && needs.scan.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: trivy-report-${{ needs.select.outputs.source }}
-          path: ${{ runner.temp }}/oubi-reports
-      - name: Send the optional report summary
-        env:
-          OUBI_SECURITY_WEBHOOK: ${{ secrets.OUBI_SECURITY_WEBHOOK }}
-          REPORT: ${{ runner.temp }}/oubi-reports/findings.json
-        run: python3 scripts/notify-security.py "$REPORT"
+      pre_release: ${{ inputs.pre_release }}

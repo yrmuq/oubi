@@ -61,3 +61,15 @@ updates:
       tpm-go:
         patterns:
           - "*"
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: friday
+      time: "09:00"
+      timezone: UTC
+    target-branch: deps
+    groups:
+      compose-images:
+        patterns:
+          - "*"

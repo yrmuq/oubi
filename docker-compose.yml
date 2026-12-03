@@ -1,7 +1,7 @@
 services:
   oubi:
     container_name: oubi
-    image: ghcr.io/yrmuq/oubi:${OUBI_CHANNEL}
+    image: ghcr.io/yrmuq/oubi:0.6.0@sha256:dbcb39f3a831b754650114b77a87ec7ffa0adaa447304a6e22a7f0bd93656f56
     ports:
       - "8080:8080"
     user: "${PUID}:${PGID}"

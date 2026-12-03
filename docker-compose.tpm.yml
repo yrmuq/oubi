@@ -6,7 +6,7 @@ services:
       - oubi-tpm-socket:/run/oubi-tpm:ro
 
   oubi-tpm:
-    image: ghcr.io/yrmuq/oubi:tpm-${OUBI_CHANNEL:-dev}
+    image: ghcr.io/yrmuq/oubi:tpm-0.6.0@sha256:5190487e839e00a309b4f721e881d8fca6c4fb470ddbf44508d8277ec1ad2848
     user: "0:0"
     environment:
       OUBI_TPM_UID: "${PUID:-1000}"
