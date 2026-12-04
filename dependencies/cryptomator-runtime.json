@@ -28,5 +28,11 @@
     "name": "failureaccess",
     "version": "1.0.3",
     "sha256": "cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb"
+  },
+  {
+    "group": "ch.qos.logback",
+    "name": "logback-core",
+    "version": "1.5.33",
+    "sha256": "48b106f3abf3498eff7e59406a15226f351cf9c625017652e63c346a07011d81"
   }
 ]
