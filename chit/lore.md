@@ -54,6 +54,7 @@
 - Keep the TPM host key volume private to the Alpine service and authenticate requests using the UID supplied by the Unix socket.
 - Preserve existing direct TPM credentials for installations using their original device mapping.
 - Use textareas for the schedule folder and cron so Bitwarden's username heuristic skips them while its password field remains available.
+- Keep automatic Python base image updates within the current major and minor version. A Python version change can invalidate the CPU wheel lock and requires checking native JPEG XL and GPU wheel compatibility.
 
 ## Compatibility Workarounds
 

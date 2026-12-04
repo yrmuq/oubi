@@ -81,3 +81,16 @@ class SecurityPolicyTests(unittest.TestCase):
         self.assertTrue(compatible("demo-1.0-cp311-abi3-manylinux_2_36_x86_64.whl"))
         self.assertFalse(compatible("demo-1.0-cp312-cp312-manylinux_2_40_x86_64.whl"))
         self.assertFalse(compatible("demo-1.0-cp312-cp312-macosx_12_0_arm64.whl"))
+
+    def test_java_pin_covers_all_verified_fixes_for_the_same_package(self):
+        verify = script("triage-security.py")["verify"]
+        name = "ch.qos.logback:logback-core"
+        finding = {"type": "jar", "name": name, "installed": "1.5.18", "status": "fixed",
+                   "variant": "oubi", "platform": "linux/amd64"}
+        findings = [finding | {"advisory": "CVE-2026-10532", "fixed": "1.5.34"},
+                    finding | {"advisory": "CVE-2026-9828", "fixed": "1.5.33"}]
+        with patch.dict(verify.__globals__, {"download": lambda url: b"published jar"}):
+            for rows in (findings, findings[::-1]):
+                verified, java, *_ = verify({"findings": rows})
+                self.assertEqual(verified, rows)
+                self.assertEqual(java[name]["version"], "1.5.34")
