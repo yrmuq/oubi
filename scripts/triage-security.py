@@ -147,6 +147,10 @@ def java_fix(row):
     return None
 
 
+def java_version(pin):
+    return tuple(map(int, pin["version"].split("-", 1)[0].split(".")))
+
+
 def go_fix(row):
     name = row["name"]
     if not GO_MODULE.fullmatch(name) or "/" not in name or ".." in name:
@@ -193,7 +197,9 @@ def verify(report):
             wheels[name] = version
             verified.append(row)
         elif kind in {"jar", "pom"} and (fixed := java_fix(row)):
-            java[name] = fixed
+            previous = java.get(name)
+            if previous is None or java_version(fixed) > java_version(previous):
+                java[name] = fixed
             verified.append(row)
         elif kind == "gobinary" and name == "stdlib" and (toolchain := go_toolchain_fix(row)):
             if go_base is None or tuple(map(int, toolchain[0].split("."))) > tuple(map(int, go_base[0].split("."))):
