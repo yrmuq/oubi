@@ -24,9 +24,6 @@ updates:
       docker:
         patterns:
           - "*"
-    ignore:
-      - dependency-name: python
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: pip
     directory: /dependencies
     exclude-paths: ["cpu-wheels.txt", "cpu.lock.txt", "shared.txt", "default-model.txt", "os-refresh.txt", "security-refresh.txt"]
