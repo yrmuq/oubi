@@ -33,13 +33,15 @@ def reference(cutoff, suffix=""):
     return f"{TAG_ROOT}/{cutoff.date().isoformat()}{suffix}"
 
 
-def checkpoint(cutoff):
+def checkpoint(cutoff, *, require_recorded=False):
     ref = reference(cutoff)
     if remote_commit(reference(cutoff, "-uncertain")):
         raise RuntimeError(f"Unable to prove the deps tip at {cutoff.isoformat()}")
     existing = remote_commit(ref)
     if existing:
         return existing
+    if require_recorded:
+        raise RuntimeError(f"OUBI-CI-002: No deps checkpoint was recorded for {cutoff.date()}")
     tip = remote_commit("refs/heads/deps")
     if not tip:
         raise RuntimeError("The deps branch does not exist")
@@ -75,11 +77,12 @@ def after_update(before):
         raise RuntimeError("A deps write crossed the cutoff; no prerelease will use that checkpoint")
 
 
-def select(moment):
+def select(moment, *, recorded=False):
     cutoff = cutoff_at(moment)
-    if cutoff < cutoff_at(now()) and not remote_commit(reference(cutoff)):
-        raise RuntimeError("The scheduled cutoff was never recorded")
-    source = checkpoint(cutoff)
+    current_cutoff = cutoff_at(now())
+    if recorded and (moment != cutoff or cutoff > current_cutoff):
+        raise ValueError("OUBI-CI-003: The replay date must be a Friday whose cutoff has passed")
+    source = checkpoint(cutoff, require_recorded=recorded or cutoff < current_cutoff)
     previous = remote_commit(reference(cutoff - WEEK))
     if not previous:
         print("Weekly comparison begins with the first recorded checkpoint.")
@@ -91,13 +94,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("before", "after", "select"))
     parser.add_argument("checkpoint", nargs="?")
+    parser.add_argument("--recorded", action="store_true", help="Use an existing checkpoint for a replay")
     args = parser.parse_args()
     if args.operation == "before":
         print(before_update().isoformat())
     elif args.operation == "after":
         after_update(datetime.fromisoformat(args.checkpoint))
     else:
-        source, cutoff = select(datetime.fromisoformat(args.checkpoint) if args.checkpoint else now())
+        moment = datetime.fromisoformat(args.checkpoint) if args.checkpoint else now()
+        source, cutoff = select(moment, recorded=args.recorded)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print(f"source={source}\ncutoff={cutoff.date().isoformat()}", file=output)
 
