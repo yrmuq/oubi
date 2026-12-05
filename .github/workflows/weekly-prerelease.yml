@@ -3,11 +3,18 @@ name: Weekly dependency prerelease
 on:
   schedule:
     - cron: '0 17 * * 5'
+  workflow_dispatch:
+    inputs:
+      cutoff:
+        description: Recorded Friday cutoff date in UTC (YYYY-MM-DD)
+        required: true
+        type: string
 
 permissions: {}
 
 jobs:
   select:
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     concurrency:
       group: oubi-dependency-updates
@@ -24,7 +31,12 @@ jobs:
         id: cutoff
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_CUTOFF: ${{ inputs.cutoff }}
         run: |
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            python3 scripts/deps-cutoff.py select "${REQUESTED_CUTOFF}T17:00:00+00:00" --recorded
+            exit
+          fi
           started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           python3 scripts/deps-cutoff.py select "$started"
 
@@ -40,3 +52,5 @@ jobs:
       channel: deps
       ref: ${{ needs.select.outputs.source }}
       cutoff: ${{ needs.select.outputs.cutoff }}
+    secrets:
+      weekly_release_token: ${{ secrets.OUBI_RELEASE_TOKEN }}

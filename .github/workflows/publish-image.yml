@@ -12,6 +12,9 @@ on:
       cutoff:
         type: string
         default: ''
+    secrets:
+      weekly_release_token:
+        required: false
 
 jobs:
   prepare:
@@ -133,12 +136,23 @@ jobs:
       SOURCE_SHA: ${{ needs.prepare.outputs.source }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - name: Require the weekly release credential
+        if: ${{ inputs.channel == 'deps' }}
+        env:
+          WEEKLY_RELEASE_TOKEN: ${{ secrets.weekly_release_token }}
+        run: |
+          if [[ -z $WEEKLY_RELEASE_TOKEN ]]; then
+            echo '::error::OUBI-CI-001: OUBI_RELEASE_TOKEN is required to publish weekly release tags.'
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.channel == 'deps' && github.workflow_sha || inputs.ref }}
+          token: ${{ inputs.channel == 'deps' && secrets.weekly_release_token || github.token }}
           fetch-depth: 0
           persist-credentials: ${{ inputs.channel != 'dev' }}
       - run: bash scripts/publish-image.sh stage
+        if: ${{ inputs.channel != 'deps' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: candidates-${{ inputs.channel }}-${{ needs.prepare.outputs.source }}
@@ -155,7 +169,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the verified image digests
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ inputs.channel == 'deps' && secrets.weekly_release_token || github.token }}
           ARCHIVES: ${{ runner.temp }}/oubi-candidates
           REPORTS: ${{ runner.temp }}/oubi-reports
         run: bash scripts/publish-image.sh publish
