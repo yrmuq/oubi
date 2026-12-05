@@ -304,6 +304,12 @@ reserve_weekly() {
     local record
     record=$(weekly_record)
     git fetch origin --tags
+    if ! git show-ref --verify --quiet "refs/tags/ci/deps-cutoff/$CUTOFF" ||
+        [[ $(git rev-parse "refs/tags/ci/deps-cutoff/$CUTOFF") != "$SOURCE_SHA" ]] ||
+        git show-ref --verify --quiet "refs/tags/ci/deps-cutoff/$CUTOFF-uncertain"; then
+        echo 'OUBI-CI-004: The scanned source does not match a confirmed weekly checkpoint.' >&2
+        return 1
+    fi
     if git show-ref --verify --quiet "refs/tags/$record"; then
         [[ $(git rev-parse "$record^{commit}") == "$SOURCE_SHA" ]]
         [[ $(git for-each-ref --format='%(contents:subject)' "refs/tags/$record") == "$RELEASE_VERSION" ]]

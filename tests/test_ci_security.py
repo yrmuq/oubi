@@ -69,11 +69,25 @@ class SecurityPolicyTests(unittest.TestCase):
         moment = datetime.fromisoformat("2026-12-04T17:01:00+00:00")
         remote = lambda ref: "after" if ref.endswith("2026-12-04") else "before"
         with patch.dict(select.__globals__, {"now": lambda: moment, "remote_commit": remote,
-                                              "checkpoint": lambda cutoff: "after"}):
+                                              "checkpoint": lambda cutoff, **_: "after"}):
             self.assertEqual(select(moment)[0], "after")
         with patch.dict(select.__globals__, {"now": lambda: moment, "remote_commit": remote,
-                                              "checkpoint": lambda cutoff: "before"}):
+                                              "checkpoint": lambda cutoff, **_: "before"}):
             self.assertEqual(select(moment)[0], "")
+
+    def test_weekly_replay_requires_an_existing_friday_checkpoint(self):
+        select = script("deps-cutoff.py")["select"]
+        friday = datetime.fromisoformat("2026-12-04T17:00:00+00:00")
+        now = lambda: datetime.fromisoformat("2026-12-05T05:10:00+00:00")
+        refs = {"refs/tags/ci/deps-cutoff/2026-11-27": "before",
+                "refs/tags/ci/deps-cutoff/2026-12-04": "after"}
+        with patch.dict(select.__globals__, {"now": now, "remote_commit": lambda ref: refs.get(ref, "")}):
+            self.assertEqual(select(friday, recorded=True), ("after", friday))
+            with self.assertRaisesRegex(ValueError, "OUBI-CI-003"):
+                select(now(), recorded=True)
+            refs.pop("refs/tags/ci/deps-cutoff/2026-12-04")
+            with self.assertRaisesRegex(RuntimeError, "OUBI-CI-002"):
+                select(friday, recorded=True)
 
     def test_pypi_fix_requires_a_wheel_for_the_container_platform(self):
         compatible = script("triage-security.py")["wheel_platform"]
