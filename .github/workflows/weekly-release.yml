@@ -25,18 +25,34 @@ jobs:
     outputs:
       source: ${{ steps.cutoff.outputs.source }}
       cutoff: ${{ steps.cutoff.outputs.cutoff }}
+      eligible: ${{ steps.release.outputs.eligible }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - id: cutoff
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_CUTOFF: ${{ inputs.cutoff }}
         run: python3 scripts/release-cutoff.py "$REQUESTED_CUTOFF"
+      - name: Check that the cutoff follows the current release baseline
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.cutoff.outputs.source }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          baseline=$(git rev-parse --verify "$latest^")
+          if git merge-base --is-ancestor "$baseline" "$SOURCE"; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "The cutoff precedes the source of $latest."
+          fi
 
   publish:
     needs: select
+    if: ${{ needs.select.outputs.eligible == 'true' }}
     permissions:
       contents: write
       packages: write
