@@ -1,62 +1,51 @@
-name: Release
+name: Feature release
 
 on:
   push:
     branches: [main]
 
+permissions: {}
 concurrency:
-  group: release-main
+  group: oubi-stable-releases
   queue: max
 
 jobs:
+  gate:
+    if: ${{ startsWith(github.event.head_commit.message, 'Merge branch ''dev''') }}
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      program: ${{ steps.diff.outputs.program }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [[ $(git show -s --format=%s "$HEAD_SHA") != "Merge branch 'dev'" ]]; then exit 0; fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          program=$(sh scripts/program-changes.sh "${latest:-$BEFORE}" "$HEAD_SHA")
+          echo "program=$program" >> "$GITHUB_OUTPUT"
+          if [[ $program == true ]]; then
+            bash scripts/verify-release-scan.sh "$(git rev-parse "$HEAD_SHA^2")"
+          fi
+
   publish:
-    if: ${{ !contains(github.event.head_commit.message, '[release]') }}
+    needs: gate
+    if: ${{ needs.gate.outputs.program == 'true' }}
     permissions:
       contents: write
-      actions: read
       packages: write
     uses: ./.github/workflows/publish-image.yml
     with:
-      channel: stable
+      channel: feature
       ref: ${{ github.sha }}
-
-  sync:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      dev_sha: ${{ steps.sync.outputs.dev_sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: main
-          fetch-depth: 0
-      - name: Synchronize the development branch
-        id: sync
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git fetch origin dev main
-          git switch --detach origin/dev
-          git merge --no-edit origin/main
-          git push origin HEAD:refs/heads/dev
-          echo "dev_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-  refresh-dev:
-    needs: sync
-    permissions:
-      actions: read
-      contents: write
-      packages: write
-    uses: ./.github/workflows/image.yml
-    with:
-      ref: ${{ needs.sync.outputs.dev_sha }}
-
-  sync-deps:
-    needs: publish
-    permissions:
-      contents: write
-      pull-requests: write
-      packages: write
-    uses: ./.github/workflows/deps.yml
+    secrets:
+      release_token: ${{ secrets.OUBI_RELEASE_TOKEN }}

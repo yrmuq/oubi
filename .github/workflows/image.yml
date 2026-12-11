@@ -1,21 +1,41 @@
-name: Publish dev image
+name: Validate development changes
 
 on:
   push:
     branches: [dev]
-  workflow_call:
-    inputs:
-      ref:
-        required: true
-        type: string
+
+permissions: {}
 
 jobs:
-  publish:
+  changes:
+    runs-on: ubuntu-26.04
     permissions:
-      actions: read
+      contents: read
+    outputs:
+      program: ${{ steps.diff.outputs.program }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          git diff --check "$BEFORE" "$HEAD_SHA"
+          program=$(sh scripts/program-changes.sh "$BEFORE" "$HEAD_SHA")
+          echo "program=$program" >> "$GITHUB_OUTPUT"
+          ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/dependabot.yml .github/workflows/*.yml .github/actions/*/action.yml
+          sh scripts/check.sh --shell
+
+  publish:
+    needs: changes
+    if: ${{ needs.changes.outputs.program == 'true' }}
+    permissions:
       contents: write
       packages: write
     uses: ./.github/workflows/publish-image.yml
     with:
       channel: dev
-      ref: ${{ inputs.ref || github.sha }}
+      ref: ${{ github.sha }}

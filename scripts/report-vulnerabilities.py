@@ -14,6 +14,9 @@ def findings(directory, results_directory=None):
     source = (directory / "source").read_text().strip()
     if not SHA.fullmatch(source):
         raise ValueError("Invalid scanner source")
+    platform = (directory / "platform").read_text().strip()
+    if platform not in {"linux/amd64", "linux/arm64"}:
+        raise ValueError("Invalid scanner platform")
     items = {}
     for variant in TARGETS:
         report = json.loads(((results_directory or directory) / f"{variant}.json").read_text())
@@ -26,7 +29,7 @@ def findings(directory, results_directory=None):
             for finding in result.get("Vulnerabilities") or ():
                 item = {
                     "variant": variant,
-                    "platform": "linux/amd64" if variant != "repository" else "source",
+                    "platform": platform if variant != "repository" else "source",
                     "target": result["Target"],
                     "type": result["Type"],
                     "advisory": finding["VulnerabilityID"],

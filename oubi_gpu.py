@@ -52,10 +52,7 @@ class GpuRuntime:
         return self.environment(target) / name
 
     def wheel_environment(self, name, vision):
-        legacy = self.root / name
-        if any(legacy.glob(f"lib/python*/site-packages/torchvision-{vision}.dist-info")):
-            return legacy
-        return self.root / f"{name}-vision{vision.split('+')[0]}"
+        return self.root / f"{name}-vision{vision.split('+')[0]}-{sys.implementation.cache_tag}"
 
     def installed(self, target, gpu=None):
         try:
@@ -93,7 +90,7 @@ class GpuRuntime:
 
     @staticmethod
     def check_platform():
-        if platform.system() != "Linux" or platform.machine() != "x86_64" or sys.version_info[:2] != (3, 12):
+        if platform.system() != "Linux" or platform.machine() != "x86_64":
             raise GpuError(119)
 
     def packages_ready(self, target):

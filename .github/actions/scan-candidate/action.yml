@@ -1,6 +1,9 @@
 name: Scan Oubi candidates with Trivy
 description: Scan source and the OCI archives using fresh databases.
 inputs:
+  architecture:
+    description: OCI target architecture on the matching runner.
+    default: amd64
   sha:
     description: Source commit expected in both images.
     required: true
@@ -28,6 +31,7 @@ runs:
       env:
         SOURCE_SHA: ${{ inputs.sha }}
         RELEASE_VERSION: ${{ inputs.version }}
+        TARGET_ARCH: ${{ inputs.architecture }}
         ARCHIVES: ${{ inputs.archives }}
         REPORTS: ${{ inputs.reports }}
       run: bash scripts/scan-candidates.sh
@@ -57,6 +61,7 @@ runs:
         output: ${{ inputs.reports }}/oubi.json
         skip-setup-trivy: true
         input: ${{ steps.targets.outputs.oubi }}
+        timeout: 12m
     - name: Scan the TPM image
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       env:

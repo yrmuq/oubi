@@ -24,11 +24,11 @@ def read_blob(archive, descriptor):
     return json.loads(data)
 
 
-def manifest_digest(path, source, version):
+def manifest_digest(path, source, version, architecture):
     with tarfile.open(path) as archive:
         manifest, = read_json(archive, "index.json")["manifests"]
         config = read_blob(archive, read_blob(archive, manifest)["config"])
-    if (config["os"], config["architecture"]) != ("linux", "amd64"):
+    if (config["os"], config["architecture"]) != ("linux", architecture):
         raise ValueError("Unexpected OCI platform")
     labels = config["config"]["Labels"]
     if labels["org.opencontainers.image.revision"] != source or labels["org.opencontainers.image.version"] != version:
@@ -41,5 +41,6 @@ if __name__ == "__main__":
     parser.add_argument("archive")
     parser.add_argument("source")
     parser.add_argument("version")
+    parser.add_argument("architecture", choices=("amd64", "arm64"))
     args = parser.parse_args()
-    print(manifest_digest(args.archive, args.source, args.version))
+    print(manifest_digest(args.archive, args.source, args.version, args.architecture))

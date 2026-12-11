@@ -6,129 +6,71 @@ channel=${CHANNEL:?}
 image=${IMAGE:?}
 
 branch_head() {
-    git ls-remote --exit-code --heads origin "refs/heads/$1" | cut -f 1
+    git ls-remote --exit-code origin "refs/heads/$1" | cut -f 1
 }
 
-lookup_digest() {
-    local result digest
-    if result=$(docker buildx imagetools inspect "$1" 2>&1); then
-        digest=$(awk '$1 == "Digest:" {print $2; exit}' <<<"$result")
-        if [[ $digest =~ ^sha256:[[:xdigit:]]{64}$ ]]; then
-            printf '%s\n' "$digest"
-            return
-        fi
-    elif grep -Eiq 'manifest unknown|name unknown|not found' <<<"$result"; then
-        return 1
-    fi
-    printf '%s\n' "$result" >&2
-    return 2
-}
-
-make_release_commit() {
-    local version=$1 release_date
-    release_date=$(git show -s --format=%cI HEAD)
+bot_identity() {
     git config user.name 'github-actions[bot]'
     git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+}
+
+make_version_commit() {
+    local version=$1 release_date
+    release_date=$(git show -s --format=%cI HEAD)
+    bot_identity
     printf '%s\n' "$version" > VERSION
     git add VERSION
     GIT_AUTHOR_DATE=$release_date GIT_COMMITTER_DATE=$release_date \
-        git commit -m "Add version $version" -m '[release]' >&2
+        git commit -m "Add version $version" >&2
 }
 
 weekly_record() {
     [[ $CUTOFF =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
-    printf 'ci/deps-release/%s' "$CUTOFF"
+    printf 'ci/weekly-release/%s' "$CUTOFF"
 }
 
 prepare() {
-    local base source version ref available tag candidate status dev_parent extra_parent parents digest oubi_ref="" tpm_ref=""
-    local -a candidates=() registry_versions=()
+    local base version source architecture='["amd64"]' latest record tags
+    local -a allocated=()
     base=$(git rev-parse HEAD)
-    source=$base
-    version=$(tr -d '[:space:]' < VERSION)
-
+    version=$(cat VERSION)
+    if [[ $channel != dev && -f dependencies/cpu-arm64.lock.txt ]]; then
+        architecture='["amd64","arm64"]'
+    fi
     case $channel in
         dev)
-            ref=$(branch_head dev)
-            [[ $ref == "$base" ]] || return 0
-            candidates=("sha-$source")
+            [[ $(branch_head dev) == "$base" ]] || return 0
             ;;
-        stable)
-            [[ $GITHUB_REF == refs/heads/main && $base == "$GITHUB_SHA" ]]
-            parents=$(git show -s --format=%P "$base")
-            read -r _ dev_parent extra_parent <<<"$parents"
-            if [[ -z $dev_parent || -n $extra_parent ]]; then
-                echo "Stable publication requires a dev merge on main." >&2
-                return 1
-            fi
-            git fetch origin dev
-            git merge-base --is-ancestor "$dev_parent" FETCH_HEAD || {
-                echo "The merged commit must belong to dev." >&2
-                return 1
-            }
-            version=$(sh scripts/bump-version.sh stable VERSION)
-            bash scripts/verify-release-scan.sh "$dev_parent"
-            make_release_commit "$version"
-            source=$(git rev-parse HEAD)
-            ref=$(branch_head main)
-            [[ $ref == "$base" || $ref == "$source" ]]
-            if [[ $ref == "$base" ]]; then
-                if git ls-remote --exit-code --heads origin refs/heads/deps >/dev/null; then
-                    git fetch origin deps
-                    git merge-base --is-ancestor FETCH_HEAD "$base" || {
-                        echo "Merge the pending deps changes into dev and test before publishing." >&2
-                        return 1
-                    }
-                elif [[ $? -ne 2 ]]; then
-                    return 1
-                fi
-            fi
-            candidates=("sha-$source")
+        feature)
+            [[ $GITHUB_REF == refs/heads/main && $(branch_head main) == "$base" ]]
+            version=$(sh scripts/bump-version.sh feature VERSION)
+            make_version_commit "$version"
             ;;
-        deps)
-            local record recorded_source recorded_versions
+        weekly)
             record=$(weekly_record)
             git fetch origin --tags
-            if git show-ref --verify --quiet "refs/tags/ci/deps-published/$CUTOFF"; then
+            if git show-ref --verify --quiet "refs/tags/ci/weekly-published/$CUTOFF"; then
                 return 0
             fi
             if git show-ref --verify --quiet "refs/tags/$record"; then
-                recorded_source=$(git rev-parse "$record^{commit}")
-                [[ $recorded_source == "$source" ]]
+                [[ $(git rev-parse "$record^{commit}") == "$base" ]]
                 version=$(git for-each-ref --format='%(contents:subject)' "refs/tags/$record")
-                if gh release view "v$version" --json isPrerelease,isDraft \
-                    --jq '.isPrerelease and (.isDraft | not)' | grep -qx true; then
-                    return 0
-                fi
             else
-                available=$(gh api --paginate "/users/${repository%/*}/packages/container/${repository#*/}/versions" --jq '.[].metadata.container.tags[]')
-                recorded_versions=$(git for-each-ref --format='%(contents:subject)' 'refs/tags/ci/deps-release')
-                mapfile -t registry_versions <<<"$available"$'\n'"$recorded_versions"
-                version=$(sh scripts/bump-version.sh prerelease VERSION "${registry_versions[@]}")
+                latest=$(gh api "repos/$repository/releases/latest" --jq '.tag_name')
+                git merge-base --is-ancestor "$latest^" "$base" || return 0
+                [[ $(sh scripts/program-changes.sh "$latest" "$base") == true ]] || return 0
+                tags=$(gh api --paginate "/users/${repository%/*}/packages/container/${repository#*/}/versions" --jq '.[].metadata.container.tags[]')
+                mapfile -t allocated <<<"$tags"$'\n'"$(git for-each-ref --format='%(contents:subject)' 'refs/tags/ci/weekly-release')"
+                version=$(sh scripts/bump-version.sh weekly VERSION "${allocated[@]}")
             fi
-            candidates=("$version")
+            make_version_commit "$version"
             ;;
-        *) echo "Unknown publication channel: $channel" >&2; return 1 ;;
+        *) echo "OUBI-CI-005: Unknown publication channel $channel" >&2; return 1 ;;
     esac
-
+    source=$(git rev-parse HEAD)
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-    for tag in "${candidates[@]}"; do
-        for candidate in "$tag" "tpm-$tag"; do
-            if digest=$(lookup_digest "$image:$candidate"); then
-                if [[ $candidate == "$tag" ]]; then
-                    oubi_ref="$image@$digest"
-                else
-                    tpm_ref="$image@$digest"
-                fi
-                continue
-            else
-                status=$?
-                [[ $status -eq 1 ]] || return "$status"
-            fi
-        done
-    done
     {
-        printf 'version=%s\nsource=%s\noubi_ref=%s\ntpm_ref=%s\n' "$version" "$source" "$oubi_ref" "$tpm_ref"
+        printf 'version=%s\nsource=%s\narchitectures=%s\n' "$version" "$source" "$architecture"
         printf 'labels<<EOF\n'
         printf 'org.opencontainers.image.source=https://github.com/%s\n' "$repository"
         printf 'org.opencontainers.image.revision=%s\n' "$source"
@@ -137,229 +79,174 @@ prepare() {
     } >> "$GITHUB_OUTPUT"
 }
 
-pull_public() {
-    local ref=$1 config attempt
-    config=$(mktemp -d)
-    for attempt in {1..6}; do
-        if docker --config "$config" pull --platform linux/amd64 "$ref"; then
-            rmdir "$config"
-            return
-        fi
-        if ((attempt < 6)); then
-            sleep 10
-        fi
-    done
-    rm -rf "$config"
-    return 1
-}
-
-verify_image() {
-    local ref=$1 source=$2 version=$3
-    pull_public "$ref"
-    docker image inspect "$ref" | jq -e \
-        --arg source "$source" --arg version "$version" --arg repo "https://github.com/$repository" \
-        '.[0] | .Os == "linux" and .Architecture == "amd64" and
-         .Config.Labels["org.opencontainers.image.source"] == $repo and
-         .Config.Labels["org.opencontainers.image.revision"] == $source and
-         .Config.Labels["org.opencontainers.image.version"] == $version and
-         .Config.Labels["org.opencontainers.image.licenses"] == "GPL-3.0-only"' >/dev/null
-}
-
-wait_digest() {
-    local ref=$1 expected=${2:-} actual attempt status
-    for attempt in {1..6}; do
-        if actual=$(lookup_digest "$ref"); then
-            if [[ -z $expected || $actual == "$expected" ]]; then
-                printf '%s\n' "$actual"
-                return
-            fi
-        else
-            status=$?
-            [[ $status -eq 1 ]] || return "$status"
-        fi
-        if ((attempt < 6)); then
-            sleep 10
-        fi
-    done
-    printf 'Expected manifest did not appear for %s\n' "$ref" >&2
-    return 1
-}
-
-promote() {
-    local alias=$1 digest=$2 current status
-    if current=$(lookup_digest "$image:$alias"); then
-        if [[ $current == "$digest" ]]; then
-            return 0
-        fi
-        if [[ $alias == "$RELEASE_VERSION" || $alias == "tpm-$RELEASE_VERSION" ]]; then
-            printf 'The version tag %s already points to a different digest.\n' "$alias" >&2
-            return 1
-        fi
-    else
-        status=$?
-        [[ $status -eq 1 ]] || return "$status"
-    fi
-    docker buildx imagetools create --prefer-index=false -t "$image:$alias" "$image@$digest"
-    wait_digest "$image:$alias" "$digest" >/dev/null
-}
-
-write_dev_draft() {
-    local source=$1 notes=$2 releases="repos/$repository/releases" title='Development build'
-    local drafts id draft response attempt
-    # GitHub can replace a draft's requested tag name with an untagged-* placeholder.
-    drafts=$(gh api --paginate "$releases" | jq -r --arg title "$title" '
-        .[] | select(.tag_name == "dev" or
-            (.draft and .name == $title and ((.tag_name // "") | startswith("untagged-"))))
-        | [.id, .draft] | @tsv')
-    if [[ -z $drafts ]]; then
-        response=$(gh api --method POST "$releases" -f tag_name=dev -F draft=true \
-            -f make_latest=false -f target_commitish="$source" -f name="$title" -f body="$notes")
-    else
-        IFS=$'\t' read -r id draft <<<"$drafts"
-        [[ $draft == true && $drafts != *$'\n'* ]]
-        response=$(gh api --method PATCH "$releases/$id" \
-            -f target_commitish="$source" -f name="$title" -f body="$notes")
-    fi
-    id=$(jq -er '.id | numbers' <<<"$response")
-    for attempt in {1..5}; do
-        if gh api "$releases/$id" | jq -e --arg source "$source" --arg notes "$notes" --arg title "$title" \
-            '.name == $title and .draft and (.prerelease | not) and
-             .target_commitish == $source and .body == $notes' >/dev/null; then
-            return
-        fi
-        if ((attempt < 5)); then
-            sleep 2
-        fi
-    done
-    printf 'Dev draft %s does not match commit %s.\n' "$id" "$source" >&2
-    return 1
-}
-
-finish() {
-    local source=${SOURCE_SHA:?} version=${RELEASE_VERSION:?}
-    local tag="v$version" image_tag digest tpm_digest ref tpm_ref notes actual base remote_tag
-    case $channel in
-        dev|stable) image_tag="sha-$source" ;;
-        deps) image_tag="$version" ;;
-    esac
-    digest=$(wait_digest "$image:$image_tag")
-    tpm_digest=$(wait_digest "$image:tpm-$image_tag")
-    ref="$image@$digest"
-    tpm_ref="$image@$tpm_digest"
-    verify_image "$ref" "$source" "$version"
-    verify_image "$tpm_ref" "$source" "$version"
-    sh scripts/smoke-container.sh "$ref" linux/amd64
-    sh scripts/smoke-tpm.sh "$tpm_ref" "$ref"
-    notes=$(printf 'Container image for linux/amd64: %s\n\nTPM service image for linux/amd64: %s\n\nSource: %s\nVersion: %s' "$ref" "$tpm_ref" "$source" "$version")
-
-    case $channel in
-        dev)
-            actual=$(branch_head dev)
-            [[ $actual == "$source" ]] || return 0
-            promote tpm-dev "$tpm_digest"
-            promote dev "$digest"
-            write_dev_draft "$source" "$notes"
-            ;;
-        stable)
-            promote "tpm-$version" "$tpm_digest"
-            promote "$version" "$digest"
-            base=$(git rev-parse "$source^")
-            actual=$(branch_head main)
-            if [[ $actual == "$base" ]]; then
-                git push --atomic origin "$source:refs/heads/main" "$source:refs/tags/$tag"
-            else
-                [[ $actual == "$source" ]]
-            fi
-            remote_tag=$(git ls-remote --exit-code --tags origin "refs/tags/$tag" | cut -f 1)
-            [[ $remote_tag == "$source" ]]
-            if ! gh release view "$tag" -R "$repository" >/dev/null 2>&1; then
-                gh release create "$tag" --verify-tag --title "$tag" --latest --notes "$notes" -R "$repository"
-            fi
-            [[ $(gh api "repos/$repository/releases/latest" --jq '.tag_name') == "$tag" ]]
-            [[ $(branch_head main) == "$source" ]]
-            promote tpm-latest "$tpm_digest"
-            promote latest "$digest"
-            ;;
-        deps)
-            remote_tag=$(git ls-remote --exit-code --tags origin "refs/tags/$tag" | cut -f 1)
-            [[ $remote_tag == "$source" ]]
-            if ! gh release view "$tag" -R "$repository" >/dev/null 2>&1; then
-                gh release create "$tag" --verify-tag --title "$tag" --prerelease --latest=false --notes "$notes" -R "$repository"
-            fi
-            gh release view "$tag" -R "$repository" --json isPrerelease,isDraft \
-                --jq '.isPrerelease and (.isDraft | not)' | grep -qx true
-            git push origin "$SOURCE_SHA:refs/tags/ci/deps-published/$CUTOFF"
-            ;;
-    esac
-}
-
 stage() {
-    if [[ $channel == stable ]]; then
-        make_release_commit "$RELEASE_VERSION"
+    if [[ $channel != dev ]]; then
+        make_version_commit "$RELEASE_VERSION"
     fi
     [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 }
 
-reserve_weekly() {
-    local record
-    record=$(weekly_record)
-    git fetch origin --tags
-    if ! git show-ref --verify --quiet "refs/tags/ci/deps-cutoff/$CUTOFF" ||
-        [[ $(git rev-parse "refs/tags/ci/deps-cutoff/$CUTOFF") != "$SOURCE_SHA" ]] ||
-        git show-ref --verify --quiet "refs/tags/ci/deps-cutoff/$CUTOFF-uncertain"; then
-        echo 'OUBI-CI-004: The scanned source does not match a confirmed weekly checkpoint.' >&2
-        return 1
-    fi
-    if git show-ref --verify --quiet "refs/tags/$record"; then
-        [[ $(git rev-parse "$record^{commit}") == "$SOURCE_SHA" ]]
-        [[ $(git for-each-ref --format='%(contents:subject)' "refs/tags/$record") == "$RELEASE_VERSION" ]]
-    else
-        git config user.name 'github-actions[bot]'
-        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-        git tag -a "$record" "$SOURCE_SHA" -m "$RELEASE_VERSION"
-    fi
-    git push --atomic origin "refs/tags/$record" "$SOURCE_SHA:refs/tags/v$RELEASE_VERSION"
+read_digest() {
+    skopeo inspect --raw --no-creds "docker://$1" | sha256sum | awk '{print "sha256:" $1}'
 }
 
-push_candidate() {
-    local variant=$1 tag=$2 digest=$3 existing status
-    if existing=$(lookup_digest "$tag"); then
-        [[ $existing == "$digest" ]]
+wait_public() {
+    local target=$1 expected=$2 attempt actual
+    for attempt in {1..6}; do
+        if actual=$(read_digest "$target") && [[ $actual == "$expected" ]]; then
+            return 0
+        fi
+        if ((attempt < 6)); then sleep 10; fi
+    done
+    printf 'OUBI-CI-006: Public manifest %s did not resolve to %s\n' "$target" "$expected" >&2
+    return 1
+}
+
+immutable_image() {
+    local archive=$1 target=$2 expected=$3
+    local output existing status
+    output=$(docker buildx imagetools inspect "$target" 2>&1) && status=0 || status=$?
+    if ((status == 0)); then
+        existing=$(awk '$1 == "Digest:" {print $2; exit}' <<<"$output")
+        if [[ $existing != "$expected" ]]; then
+            printf 'OUBI-CI-007: Image tag %s already points to a different digest\n' "$target" >&2
+            return 1
+        fi
+    elif grep -Eiq 'manifest unknown|name unknown|not found' <<<"$output"; then
+        skopeo copy --preserve-digests "oci-archive:$archive" "docker://$target"
     else
-        status=$?
-        [[ $status -eq 1 ]] || return "$status"
-        skopeo copy --preserve-digests "oci-archive:$ARCHIVES/$variant.tar" "docker://$tag"
+        printf '%s\n' "$output" >&2
+        return "$status"
     fi
-    wait_digest "$tag" "$digest" >/dev/null
+    wait_public "$target" "$expected"
+}
+
+promote() {
+    local target=$1 digest=$2
+    docker buildx imagetools create --prefer-index=false -t "$target" "$image@$digest"
+    wait_public "$target" "$digest"
+}
+
+write_dev_draft() {
+    local notes=$1 endpoint="repos/$repository/releases" id
+    id=$(gh api --paginate "$endpoint" --jq '.[] | select(.draft and .name == "Development build") | .id')
+    if [[ -z $id ]]; then
+        id=$(gh api --method POST "$endpoint" -f tag_name=dev -F draft=true -f make_latest=false \
+            -f target_commitish="$SOURCE_SHA" -f name='Development build' -f body="$notes" --jq .id)
+    else
+        [[ $id =~ ^[0-9]+$ ]]
+        gh api --method PATCH "$endpoint/$id" -f target_commitish="$SOURCE_SHA" -f body="$notes" >/dev/null
+    fi
+    mapfile -t assets < <(gh api "$endpoint/$id/assets" --paginate --jq '.[].id')
+    for asset in "${assets[@]}"; do
+        gh api --method DELETE "$endpoint/assets/$asset"
+    done
+    gh api "$endpoint/$id" | jq -e --arg sha "$SOURCE_SHA" --arg notes "$notes" \
+        '.draft and (.prerelease | not) and .target_commitish == $sha and .body == $notes and (.assets | length == 0)' >/dev/null
+}
+
+reserve_weekly() {
+    local record base
+    record=$(weekly_record)
+    base=$(git rev-parse HEAD^)
+    git fetch origin --tags
+    if git show-ref --verify --quiet "refs/tags/$record"; then
+        [[ $(git rev-parse "$record^{commit}") == "$base" ]]
+        [[ $(git for-each-ref --format='%(contents:subject)' "refs/tags/$record") == "$RELEASE_VERSION" ]]
+    else
+        git tag -a "$record" "$base" -m "$RELEASE_VERSION"
+        git push origin "refs/tags/$record"
+    fi
+}
+
+publish_version() {
+    local tag="v$RELEASE_VERSION" base current current_version
+    base=$(git rev-parse "$SOURCE_SHA^")
+    current=$(branch_head main)
+    if [[ $current == "$base" ]]; then
+        git push --atomic origin "$SOURCE_SHA:refs/heads/main" "$SOURCE_SHA:refs/tags/$tag"
+    else
+        [[ $channel == weekly || $current == "$SOURCE_SHA" ]]
+        git push origin "$SOURCE_SHA:refs/tags/$tag"
+        if [[ $current != "$SOURCE_SHA" ]]; then
+            git fetch origin main
+            git switch --detach FETCH_HEAD
+            current_version=$(cat VERSION)
+            if [[ ${current_version%.*} == "${RELEASE_VERSION%.*}" ]] && \
+                (( ${current_version##*.} < ${RELEASE_VERSION##*.} )); then
+                make_version_commit "$RELEASE_VERSION"
+                git push origin HEAD:refs/heads/main
+            fi
+        fi
+    fi
+    [[ $(git ls-remote origin "refs/tags/$tag" | cut -f 1) == "$SOURCE_SHA" ]]
 }
 
 publish() {
-    local variant alias digest
-    if [[ $channel == dev && $(branch_head dev) != "$SOURCE_SHA" ]]; then
-        return 0
-    fi
-    if [[ $channel == stable ]]; then
-        local current
-        current=$(branch_head main)
-        [[ $current == "$SOURCE_SHA" || $current == "$(git rev-parse HEAD^)" ]]
-    fi
-    [[ $(cat "$REPORTS/source") == "$SOURCE_SHA" ]]
-    (cd "$ARCHIVES" && sha256sum --strict -c "$REPORTS/archives.sha256")
-    alias="sha-$SOURCE_SHA"
-    if [[ $channel == deps ]]; then
+    local architecture variant prefix digest target raw notes version_tag
+    local -a architectures references
+    local oubi_digest tpm_digest
+    mapfile -t architectures < <(jq -er '.[]' <<<"$ARCHITECTURES")
+    [[ ${#architectures[@]} -gt 0 ]]
+    if [[ $channel == dev ]]; then
+        [[ $(branch_head dev) == "$SOURCE_SHA" ]] || return 0
+    elif [[ $channel == feature ]]; then
+        [[ $(branch_head main) == "$(git rev-parse HEAD^)" || $(branch_head main) == "$SOURCE_SHA" ]]
+    else
         reserve_weekly
-        alias=$RELEASE_VERSION
     fi
+    notes="Source: $SOURCE_SHA"$'\n'"Version: $RELEASE_VERSION"$'\n'"Platforms: ${architectures[*]}"
     for variant in oubi tpm; do
-        digest=$(python3 scripts/image-manifest.py "$ARCHIVES/$variant.tar" "$SOURCE_SHA" "$RELEASE_VERSION")
-        [[ $(cat "$REPORTS/$variant.digest") == "$digest" ]]
-        local prefix=""
-        if [[ $variant == tpm ]]; then
-            prefix="tpm-"
+        prefix=''
+        if [[ $variant == tpm ]]; then prefix=tpm-; fi
+        references=()
+        for architecture in "${architectures[@]}"; do
+            archive="$ARCHIVES/candidates-$SOURCE_SHA-$architecture/$variant.tar"
+            digest=$(python3 scripts/image-manifest.py "$archive" "$SOURCE_SHA" "$RELEASE_VERSION" "$architecture")
+            target="$image:${prefix}sha-$SOURCE_SHA"
+            if [[ $channel != dev ]]; then
+                [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/source") == "$SOURCE_SHA" ]]
+                [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/platform") == "linux/$architecture" ]]
+                (cd "$ARCHIVES/candidates-$SOURCE_SHA-$architecture" && sha256sum --strict -c "$REPORTS/scanned-$SOURCE_SHA-$architecture/archives.sha256")
+                [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/$variant.digest") == "$digest" ]]
+                target+="-$architecture"
+            fi
+            immutable_image "$archive" "$target" "$digest"
+            references+=("$image@$digest")
+        done
+        if [[ $channel != dev ]]; then
+            target="$image:${prefix}sha-$SOURCE_SHA"
+            docker buildx imagetools create -t "$target" "${references[@]}"
+            raw=$(skopeo inspect --raw --no-creds "docker://$target")
+            jq -e --argjson count "${#architectures[@]}" '.manifests | length == $count' <<<"$raw" >/dev/null
+            for item in "${references[@]}"; do
+                jq -e --arg digest "${item#*@}" 'any(.manifests[]; .digest == $digest)' <<<"$raw" >/dev/null
+            done
+            digest=$(read_digest "$target")
+            promote "$image:$prefix$RELEASE_VERSION" "$digest"
         fi
-        push_candidate "$variant" "$image:$prefix$alias" "$digest"
+        if [[ $variant == oubi ]]; then oubi_digest=$digest; else tpm_digest=$digest; fi
+        notes+=$'\n\n'"$variant image: $image@$digest"
     done
-    finish
+    if [[ $channel == dev ]]; then
+        [[ $(branch_head dev) == "$SOURCE_SHA" ]] || return 0
+        promote "$image:tpm-dev" "$tpm_digest"
+        promote "$image:dev" "$oubi_digest"
+        write_dev_draft "$notes"
+        return
+    fi
+    publish_version
+    version_tag="v$RELEASE_VERSION"
+    if ! gh release view "$version_tag" --repo "$repository" >/dev/null 2>&1; then
+        gh release create "$version_tag" --repo "$repository" --verify-tag --title "$version_tag" --latest --notes "$notes"
+    fi
+    gh api "repos/$repository/releases/latest" | jq -e --arg tag "$version_tag" \
+        '.tag_name == $tag and (.draft | not) and (.prerelease | not)' >/dev/null
+    promote "$image:tpm-latest" "$tpm_digest"
+    promote "$image:latest" "$oubi_digest"
+    if [[ $channel == weekly ]]; then
+        git push origin "$SOURCE_SHA:refs/tags/ci/weekly-published/$CUTOFF"
+    fi
 }
 
 case ${1:?} in

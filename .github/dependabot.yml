@@ -7,7 +7,6 @@ updates:
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       actions:
         patterns:
@@ -19,20 +18,18 @@ updates:
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       docker:
         patterns:
           - "*"
   - package-ecosystem: pip
     directory: /dependencies
-    exclude-paths: ["cpu-wheels.txt", "cpu.lock.txt", "shared.txt", "default-model.txt", "os-refresh.txt", "security-refresh.txt"]
+    exclude-paths: ["cpu-wheels.txt", "cpu-*.lock.txt", "shared.txt", "default-model.txt", "os-refresh.txt", "security-refresh.txt"]
     schedule:
       interval: weekly
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       pip:
         patterns:
@@ -44,7 +41,6 @@ updates:
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       tpm-images:
         patterns:
@@ -56,7 +52,6 @@ updates:
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       tpm-go:
         patterns:
@@ -68,7 +63,6 @@ updates:
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       compose-images:
         patterns:

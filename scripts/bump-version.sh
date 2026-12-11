@@ -1,8 +1,8 @@
 #!/bin/sh
-# Print the next version. stable increments Y and resets Z. prerelease increments Z
+# Print the next version. feature increments Y and resets Z. weekly increments Z
 # above every tag already allocated in that X.Y series.
 set -eu
-mode="${1:?stable or prerelease}"
+mode="${1:?feature or weekly}"
 file="${2:?VERSION file}"
 shift 2
 current=$(tr -d '[:space:]' < "$file")
@@ -18,11 +18,11 @@ case "$X$Y$Z" in
   *[!0-9]*) echo "bad version: $current" >&2; exit 1 ;;
 esac
 case "$mode" in
-  stable)
+  feature)
     Y=$((Y + 1))
     Z=0
     ;;
-  prerelease)
+  weekly)
     high=$Z
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       set -- "$@" $(git tag -l "v${X}.${Y}.*")

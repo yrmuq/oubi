@@ -47,7 +47,7 @@ url = {json.dumps(index)}
 """, encoding="utf-8")
         command = ["uv", "pip", "compile", str(project), "--directory", temporary,
                    "--constraint", str(DEPENDENCIES / "shared.txt"),
-                   "--python-version", python_version, "--python-platform", "x86_64-manylinux_2_36",
+                   "--python-version", python_version, "--python-platform", "x86_64-manylinux_2_40",
                    "--index-strategy", "unsafe-best-match",
                    "--only-binary=:all:", "--no-header", "--no-annotate", "--no-strip-extras"]
         result = subprocess.run(command, text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

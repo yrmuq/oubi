@@ -11,6 +11,17 @@ FIRST = "GPU-11111111-1111-1111-1111-111111111111"
 SECOND = "GPU-22222222-2222-2222-2222-222222222222"
 
 
+class GpuPlatformTests(unittest.TestCase):
+    def test_supported_platform_does_not_depend_on_python_312(self):
+        runtime = GpuRuntime("/data/gpu")
+        with patch("oubi_gpu.platform.system", return_value="Linux"), \
+             patch("oubi_gpu.platform.machine", return_value="x86_64"), \
+             patch("oubi_gpu.sys.version_info", (3, 14)), \
+             patch("oubi_gpu.sys.implementation.cache_tag", "cpython-314"):
+            runtime.check_platform()
+            self.assertTrue(runtime.wheel_environment("cuda", "1.0").name.endswith("cpython-314"))
+
+
 class GpuInstallTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

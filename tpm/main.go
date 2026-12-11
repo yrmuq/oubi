@@ -146,15 +146,15 @@ func run() error {
 	}
 	uid, err := strconv.ParseUint(uidValue, 10, 32)
 	if err != nil {
-		return fmt.Errorf("OUBI_TPM_UID must be the numeric UID of Oubi")
+		return fmt.Errorf("OUBI-TPM-001: OUBI_TPM_UID must be the numeric UID of Oubi")
 	}
 	data, err := os.ReadFile("/etc/machine-id")
 	if err != nil {
-		return fmt.Errorf("read host machine ID: %w", err)
+		return fmt.Errorf("OUBI-TPM-002: read host machine ID: %w", err)
 	}
 	machineID := strings.TrimSpace(string(data))
 	if !validID(machineID) || machineID == strings.Repeat("0", 32) {
-		return fmt.Errorf("host /etc/machine-id must contain a valid machine ID")
+		return fmt.Errorf("OUBI-TPM-003: host /etc/machine-id must contain a valid machine ID")
 	}
 	store := credentialStore{
 		machineID: machineID,
@@ -165,7 +165,7 @@ func run() error {
 	}
 	listener, err := listen(socketPath)
 	if err != nil {
-		return fmt.Errorf("listen on TPM socket: %w", err)
+		return fmt.Errorf("OUBI-TPM-004: listen on TPM socket: %w", err)
 	}
 	defer listener.Close()
 	signals := make(chan os.Signal, 1)
@@ -181,7 +181,7 @@ func run() error {
 			return nil
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("OUBI-TPM-005: accept TPM socket client: %w", err)
 		}
 		serve(conn, uint32(uid), store)
 	}

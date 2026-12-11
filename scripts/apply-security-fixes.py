@@ -27,16 +27,6 @@ def main(plan):
             current[coordinate] = fix
     path.write_text(json.dumps(list(current.values()), indent=2) + "\n")
 
-    if update := plan.get("go_base"):
-        version, base = update
-        dockerfile = Path("tpm/Dockerfile")
-        content = dockerfile.read_text()
-        match = re.search(r"(?m)^(FROM )golang:(\d+\.\d+\.\d+)-[^ ]+( AS build)$", content)
-        if not match:
-            raise ValueError("No matching Go build stage")
-        if numeric_version(match[2]) < numeric_version(version):
-            dockerfile.write_text(content[:match.start()] + match[1] + base + match[3] + content[match.end():])
-
 
 if __name__ == "__main__":
     main(json.loads(Path(sys.argv[1]).read_text()))

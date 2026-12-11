@@ -1,28 +1,32 @@
-name: Merge Dependabot updates
+name: Validate Dependabot changes
 
 on:
   pull_request:
-    branches: [deps]
+    branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
-  workflow_dispatch:
-    inputs:
-      number:
-        description: Dependency PR to check against the current deps branch
-        required: true
-        type: string
 
 permissions: {}
 
 jobs:
-  update:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (!github.event.pull_request.draft &&
-       github.event.pull_request.user.login == 'dependabot[bot]' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+  metadata:
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-26.04
     permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      minor: ${{ steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' }}
+    steps:
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        id: metadata
+
+  check:
+    needs: metadata
+    permissions:
+      actions: write
       contents: write
       pull-requests: write
     uses: ./.github/workflows/dependency-pr.yml
     with:
-      number: ${{ inputs.number || format('{0}', github.event.pull_request.number) }}
+      number: ${{ format('{0}', github.event.pull_request.number) }}
+      merge: ${{ needs.metadata.outputs.minor == 'true' }}
