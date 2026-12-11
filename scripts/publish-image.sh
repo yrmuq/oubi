@@ -221,7 +221,7 @@ publish_version() {
 }
 
 publish() {
-    local architecture variant prefix digest target raw notes version_tag
+    local architecture variant prefix digest target raw notes version_tag public_config
     local -a architectures references
     local oubi_digest tpm_digest
     mapfile -t architectures < <(jq -er '.[]' <<<"$ARCHITECTURES")
@@ -232,6 +232,9 @@ publish() {
         [[ $(branch_head main) == "$(git rev-parse HEAD^)" || $(branch_head main) == "$SOURCE_SHA" ]]
     else
         reserve_weekly
+    fi
+    if [[ $channel != dev ]]; then
+        public_config=$(mktemp -d)
     fi
     notes="Source: $SOURCE_SHA"$'\n'"Version: $RELEASE_VERSION"$'\n'"Platforms: ${architectures[*]}"
     for variant in oubi tpm; do
@@ -255,12 +258,18 @@ publish() {
         if [[ $channel != dev ]]; then
             target="$image:${prefix}sha-$SOURCE_SHA"
             docker buildx imagetools create -t "$target" "${references[@]}"
-            raw=$(skopeo inspect --raw --no-creds "docker://$target")
-            jq -e --argjson count "${#architectures[@]}" '.manifests | length == $count' <<<"$raw" >/dev/null
+            digest=$(existing_digest "$target")
+            wait_public "$target" "$digest"
+            raw=$(skopeo inspect --raw --no-creds "docker://$image@$digest")
+            jq -e --argjson platforms "$ARCHITECTURES" '
+                ([.manifests[].platform.architecture] | sort) == ($platforms | sort) and
+                all(.manifests[]; .platform.os == "linux")' <<<"$raw" >/dev/null
             for item in "${references[@]}"; do
                 jq -e --arg digest "${item#*@}" 'any(.manifests[]; .digest == $digest)' <<<"$raw" >/dev/null
             done
-            digest=$(read_digest "$target")
+            for architecture in "${architectures[@]}"; do
+                docker --config "$public_config" pull --platform "linux/$architecture" "$image@$digest"
+            done
             check_immutable_alias "$image:$prefix$RELEASE_VERSION" "$digest"
             promote "$image:$prefix$RELEASE_VERSION" "$digest"
         fi

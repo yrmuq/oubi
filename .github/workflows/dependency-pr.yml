@@ -68,7 +68,7 @@ jobs:
       CANDIDATE: ${{ needs.identify.outputs.candidate }}
       BASE_SHA: ${{ needs.identify.outputs.base }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.identify.outputs.candidate }}
           fetch-depth: 2
@@ -83,6 +83,7 @@ jobs:
         with:
           pattern: trivy-report-${{ needs.identify.outputs.candidate }}-*
           path: ${{ runner.temp }}/trivy-reports
+          merge-multiple: true
       - name: Confirm all selected advisories are fixed
         if: ${{ steps.plan.outputs.verify == 'true' }}
         env:

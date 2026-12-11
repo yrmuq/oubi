@@ -125,6 +125,7 @@
 | `OUBI-CI-010` | Missing a Trivy report for the selected main commit |
 | `OUBI-CI-011` | The scan artifact does not match the selected main commit |
 | `OUBI-CI-012` | Canonical did not list an Ubuntu LTS release |
+| `OUBI-CI-013` | OCI repository or license does not match Oubi. |
 | `OUBI-DOCKER-002` | Cryptomator has no signed {architecture} archive |
 | `OUBI-DOCKER-003` | Unexpected Cryptomator signing fingerprint |
 | `OUBI-DOCKER-004` | Cryptomator archive failed its SHA-256 check |

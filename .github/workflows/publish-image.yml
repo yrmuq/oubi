@@ -39,7 +39,7 @@ jobs:
       architectures: ${{ steps.plan.outputs.architectures }}
       restored: ${{ steps.plan.outputs.restored }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           token: ${{ inputs.channel == 'weekly' && secrets.release_token || github.token }}
@@ -68,7 +68,7 @@ jobs:
       SOURCE_SHA: ${{ needs.prepare.outputs.source }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -78,13 +78,13 @@ jobs:
         with:
           architecture: ${{ matrix.architecture }}
           labels: ${{ needs.prepare.outputs.labels }}
-          archives: ${{ runner.temp }}/oubi-candidates
+          archives: ${{ runner.temp }}/oubi-candidates/candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
           oubi-ref: ${{ fromJSON(needs.prepare.outputs.restored || '{}')[format('oubi-{0}', matrix.architecture)] }}
           tpm-ref: ${{ fromJSON(needs.prepare.outputs.restored || '{}')[format('tpm-{0}', matrix.architecture)] }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/oubi-candidates/*.tar
+          path: ${{ runner.temp }}/oubi-candidates/*/*.tar
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
@@ -104,7 +104,7 @@ jobs:
       SOURCE_SHA: ${{ needs.prepare.outputs.source }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -118,14 +118,14 @@ jobs:
           architecture: ${{ matrix.architecture }}
           sha: ${{ needs.prepare.outputs.source }}
           version: ${{ needs.prepare.outputs.version }}
-          archives: ${{ runner.temp }}/oubi-candidates
-          reports: ${{ runner.temp }}/oubi-reports
+          archives: ${{ runner.temp }}/oubi-candidates/candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
+          reports: ${{ runner.temp }}/oubi-reports/scanned-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
           block: 'true'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: scanned-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/oubi-reports/
+          path: ${{ runner.temp }}/oubi-reports
           retention-days: 14
           if-no-files-found: error
           overwrite: true
@@ -156,7 +156,7 @@ jobs:
             echo '::error::OUBI-CI-001: OUBI_RELEASE_TOKEN is required to publish stable tags.'
             exit 1
           fi
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           token: ${{ inputs.channel != 'dev' && secrets.release_token || github.token }}
@@ -167,13 +167,15 @@ jobs:
         with:
           pattern: candidates-${{ needs.prepare.outputs.source }}-*
           path: ${{ runner.temp }}/candidates
+          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ inputs.channel != 'dev' }}
         with:
           pattern: scanned-${{ needs.prepare.outputs.source }}-*
           path: ${{ runner.temp }}/scanned
+          merge-multiple: true
       - run: sh scripts/install-oci-tools.sh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.0.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

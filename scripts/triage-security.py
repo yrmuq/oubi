@@ -49,10 +49,6 @@ def image(dockerfile, stage):
     raise ValueError(f"No pinned image for {dockerfile} stage {stage}")
 
 
-def package_platform(row):
-    return (row["variant"], row["platform"], row["type"], row["advisory"], row["name"])
-
-
 def os_fixes(rows):
     selected = [row for row in rows if row["type"] == "ubuntu" and NAME.fullmatch(row["name"]) and versions(row)]
     if not selected:
@@ -172,18 +168,19 @@ def verify(report, kind="minor"):
     rows = [row for row in report["findings"] if REPORT.fixable(row) and
             (NAME.fullmatch(row["name"]) or GO_MODULE.fullmatch(row["name"]))]
     verified = [row for row, version in os_fixes(rows) if correct_series(row, version, kind)]
-    toolchains = {}
+    toolchain = ""
     for row in rows:
         if row["type"] != "gobinary" or row["name"] != "stdlib":
             continue
         for fixed in versions(row):
-            release = re.fullmatch(r"(?:go|v)?(\d+\.\d+)\.\d+", fixed)
-            if release and correct_series(row, fixed, kind):
-                package = f"golang-{release[1]}-go"
-                probe = row | {"type": "ubuntu", "name": package, "fixed": fixed.removeprefix("go").removeprefix("v")}
-                toolchains[package_platform(probe)] = (probe, row)
-    for candidate, _ in os_fixes([probe for probe, _ in toolchains.values()]):
-        verified.append(toolchains[package_platform(candidate)][1])
+            if not re.fullmatch(r"(?:go|v)?\d+\.\d+\.\d+", fixed) or not correct_series(row, fixed, kind):
+                continue
+            tag = "go" + fixed.removeprefix("go").removeprefix("v")
+            if all(download(f"https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-{tag}.linux-{arch}.info")
+                   for arch in ("amd64", "arm64")):
+                toolchain = max(toolchain, tag, key=numeric_version)
+                verified.append(row)
+                break
     java, modules, wheels = {}, {}, {}
     for row in rows:
         ecosystem, name = row["type"], row["name"]
@@ -199,7 +196,7 @@ def verify(report, kind="minor"):
             if correct_series(row, version, kind):
                 modules[name] = max((modules.get(name, version), version), key=numeric_version)
                 verified.append(row)
-    return verified, java, modules, wheels
+    return verified, java, modules, wheels, toolchain
 
 
 def main(raw, source, plan_file, kind):
@@ -219,9 +216,9 @@ def main(raw, source, plan_file, kind):
     entries = WAIVERS.load_waivers(Path(".trivyignore.yaml"))
     if kind == "minor" and (remaining := [entry for entry in entries if entry in policies]) != entries:
         WAIVERS.write_policy(plan_file.with_name("waivers.yaml"), remaining)
-    verified, java, modules, wheels = verify({"findings": list(eligible.values())}, kind)
+    verified, java, modules, wheels, toolchain = verify({"findings": list(eligible.values())}, kind)
     plan_file.write_text(json.dumps({"source": source, "findings": verified, "java": java,
-                                     "go": modules, "python": wheels}, indent=2) + "\n")
+                                     "go": modules, "go_toolchain": toolchain, "python": wheels}, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         print(f"\nVerified released {kind} fixes: {len(verified)}.", file=summary)
         for row in verified:

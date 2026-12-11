@@ -9,7 +9,7 @@ fixes="$report_dir/security-plan.json"
 python3 scripts/triage-security.py "$REPORTS" "$SCAN_SOURCE" "$fixes" "$UPDATE_KIND"
 if [[ $UPDATE_KIND == minor ]]; then
     if [[ -f $report_dir/waivers.yaml ]]; then cp "$report_dir/waivers.yaml" .trivyignore.yaml; fi
-    uv run --no-project --python "$(sh scripts/python-base.sh version)" --with 'pip==26.3' \
+    uv run --no-project --python "$(sh scripts/python-base.sh version)" --with-requirements dependencies/pip.txt \
         python -m pip install --quiet --dry-run --ignore-installed --only-binary=:all: \
         --index-url https://download.pytorch.org/whl/cpu --report "$report_dir/resolve.json" 'torch<3' 'torchvision<1'
     python3 scripts/update-torch-pins.py "$report_dir/resolve.json"
@@ -20,8 +20,8 @@ has_fixes=false
 if jq -e '.findings | length > 0' "$fixes" >/dev/null; then
     has_fixes=true
     python3 scripts/apply-security-fixes.py "$fixes"
-    if jq -e '.findings | any(.type == "ubuntu" or (.type == "gobinary" and .name == "stdlib"))' "$fixes" >/dev/null; then
-        jq -S '[.findings[] | select(.type == "ubuntu" or (.type == "gobinary" and .name == "stdlib")) | [.advisory,.type,.name,.installed,.fixed]] | unique' \
+    if jq -e '.findings | any(.type == "ubuntu")' "$fixes" >/dev/null; then
+        jq -S '[.findings[] | select(.type == "ubuntu") | [.advisory,.type,.name,.installed,.fixed]] | unique' \
             "$fixes" | sha256sum | cut -d ' ' -f 1 > dependencies/os-refresh.txt
     fi
     mapfile -t modules < <(jq -r '.go | to_entries[] | "\(.key)@\(.value)"' "$fixes")

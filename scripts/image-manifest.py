@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import tarfile
 
@@ -33,6 +34,10 @@ def manifest_digest(path, source, version, architecture):
     labels = config["config"]["Labels"]
     if labels["org.opencontainers.image.revision"] != source or labels["org.opencontainers.image.version"] != version:
         raise ValueError("OCI labels do not match the selected source and version")
+    repository = os.environ.get("GITHUB_REPOSITORY", "yrmuq/oubi")
+    if labels["org.opencontainers.image.source"] != f"https://github.com/{repository}" or \
+            labels["org.opencontainers.image.licenses"] != "GPL-3.0-only":
+        raise ValueError("OUBI-CI-013: OCI repository or license does not match Oubi")
     return manifest["digest"]
 
 
