@@ -1,14 +1,18 @@
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS python-base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS python-base
+ARG PYTHON_VERSION=3.14
 FROM python-base AS cryptomator
+ARG TARGETARCH
 
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
-    && apt-get install -y --no-install-recommends unzip
+    && apt-get install -y --no-install-recommends ca-certificates python3 unzip
 COPY scripts/cryptomator-cli.py scripts/cryptomator-runtime.py dependencies/cryptomator*.json /tmp/
-RUN python /tmp/cryptomator-cli.py download /tmp/cryptomator.json /tmp/cryptomator-cli.zip \
+RUN python3 /tmp/cryptomator-cli.py download /tmp/cryptomator.json /tmp/cryptomator-cli.zip --architecture "$TARGETARCH" \
     && unzip -q /tmp/cryptomator-cli.zip -d /opt \
-    && python /tmp/cryptomator-runtime.py install /tmp/cryptomator-runtime.json /opt/cryptomator-cli
+    && python3 /tmp/cryptomator-runtime.py install /tmp/cryptomator-runtime.json /opt/cryptomator-cli
 
 FROM python-base
+ARG TARGETARCH
+ENV PATH="/opt/oubi-python/bin:$PATH"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -18,15 +22,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends fuse3 libdrm-amdgpu1 libelf1 libgomp1 libnuma1 \
-        systemd libtss2-esys-3.0.2-0 libtss2-rc0 libtss2-mu0 libtss2-tcti-device0 tzdata \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates fuse3 libdrm-amdgpu1 libelf1t64 libgomp1 libnuma1 \
+        python${PYTHON_VERSION}-venv systemd libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 tzdata udev \
     && rm -rf /var/lib/apt/lists/*
 
 # The shared codec is available to the CPU and GPU runtimes.
-COPY dependencies/pip.txt dependencies/cpu.lock.txt dependencies/jxl.txt /tmp/
-RUN pip install --no-cache-dir --only-binary=:all: --no-deps -r /tmp/pip.txt \
+COPY dependencies/pip.txt dependencies/cpu-*.lock.txt dependencies/jxl.txt /tmp/
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo 'OUBI-DOCKER-001: Unsupported architecture.' >&2; exit 1 ;; esac \
+    && python${PYTHON_VERSION} -m venv /opt/oubi-python \
+    && pip install --no-cache-dir --only-binary=:all: --no-deps -r /tmp/pip.txt \
     && pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps \
-        --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/cpu.lock.txt \
+        --extra-index-url https://download.pytorch.org/whl/cpu -r "/tmp/cpu-$TARGETARCH.lock.txt" \
     && pip check \
     && pip install --no-cache-dir --no-deps --only-binary=:all: --target /opt/oubi -r /tmp/jxl.txt \
     && python -m pip uninstall --yes pip

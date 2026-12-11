@@ -1,0 +1,49 @@
+name: Weekly stable patch release
+
+on:
+  schedule:
+    - cron: '0 17 * * 5'
+  workflow_dispatch:
+    inputs:
+      cutoff:
+        description: Friday cutoff to replay (YYYY-MM-DD UTC)
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: oubi-stable-releases
+  queue: max
+
+jobs:
+  select:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      source: ${{ steps.cutoff.outputs.source }}
+      cutoff: ${{ steps.cutoff.outputs.cutoff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cutoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_CUTOFF: ${{ inputs.cutoff }}
+        run: python3 scripts/release-cutoff.py "$REQUESTED_CUTOFF"
+
+  publish:
+    needs: select
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      channel: weekly
+      ref: ${{ needs.select.outputs.source }}
+      cutoff: ${{ needs.select.outputs.cutoff }}
+    secrets:
+      release_token: ${{ secrets.OUBI_RELEASE_TOKEN }}

@@ -1,8 +1,10 @@
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
+FROM runtime AS build
 
+ENV GOTOOLCHAIN=auto
 WORKDIR /src
-RUN apk add --no-cache swtpm
+RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates golang-go swtpm
 COPY tpm/go.mod tpm/go.sum ./
 RUN go mod download
 COPY tpm/*.go tpm/check.sh ./
@@ -14,7 +16,8 @@ RUN sh check.sh \
 
 FROM runtime
 ENV GOMAXPROCS=1
-RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apk upgrade --no-cache \
+RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
+    && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0755 /run/oubi-tpm && install -d -m 0700 /var/lib/oubi-tpm
 COPY --from=build /out/oubi-tpm /usr/local/bin/oubi-tpm
 COPY --from=build /out/LICENSE.* /usr/share/licenses/oubi-tpm/

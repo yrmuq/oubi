@@ -1,0 +1,35 @@
+name: Sync main into dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: oubi-sync-dev
+  queue: max
+
+jobs:
+  sync:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.OUBI_RELEASE_TOKEN }}
+          fetch-depth: 0
+      - name: Integrate main into dev
+        run: |
+          git fetch origin main dev
+          git switch --detach origin/dev
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git merge --no-edit origin/main; then
+            git merge --abort
+            echo '::error::OUBI-CI-008: main and dev have merge conflicts. Resolve them on dev.'
+            exit 1
+          fi
+          git push origin HEAD:refs/heads/dev

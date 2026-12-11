@@ -84,25 +84,21 @@ Put optional gender overrides in `genders.csv` under the data directory as heade
 | `x86_64` | ✅ |
 | `arm64` | ❌ |
 
-The published container supports `linux/amd64` and uses CPU inference by default. The development build can download optional ROCm and CUDA environments from the web interface for compatible GPUs.
-
-Select a GPU in the header and click its `Install` button. The terminal shows the selected bundle and estimated download size. Enter `y` to start or `n` to cancel. The shared progress bar and terminal show the installation steps, download speed, and estimated time remaining. After the GPU test passes, choose `AMD` or `NVIDIA` in the tagging device selector and click `Identify`.
+The container uses CPU inference by default. On Linux x86_64 with compatible hardware, the web interface can install optional ROCm or CUDA packages in the data volume.
 
 ### Release Scheme
 
-Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images. Stable releases are `X.Y.0` and publish `ghcr.io/yrmuq/oubi:latest`. Automated dependency prereleases use `X.Y.Z` with `Z > 0` and use their numbered tag. Development builds use `:dev`. All three channels run the web interface.
+Feature releases use `X.Y.0`. Weekly automated dependency and security patch releases use `X.Y.Z` with `Z > 0`. Both publish stable images. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
 
-Dependabot and the [weekly Trivy scan](.github/workflows/trivy-scheduled.yml) start on Friday at 09:00 UTC (12:00 Moscow time). Trivy checks the repository and both container images from the selected `deps` commit. The scan lists every severity and marks findings without fixes. Dependency fixes go through pull requests against `deps` and are checked before merging. Set the optional `OUBI_SECURITY_WEBHOOK` Actions secret to an HTTPS Mattermost webhook to receive the scan summary.
+Dependency and security updates target `main`. The weekly Trivy scan checks the repository and supported images on Fridays at 09:00 UTC. The weekly stable build selects the `main` commit at Friday 17:00 UTC and skips weeks without program changes since the latest stable tag.
 
-The [weekly prerelease workflow](.github/workflows/weekly-prerelease.yml) uses the `deps` commit at Friday 17:00 UTC (20:00 Moscow time). It publishes at most once per cutoff and skips weeks without changes. An interrupted or uncertain cutoff is reported and skipped. The first recorded cutoff establishes the comparison baseline.
+Stable publication uses the container digests that passed Trivy. Fixable High and Critical findings block publication unless an applicable, explicitly approved waiver is active. The report retains waived findings, and the weekly updater proposes removing obsolete waivers.
 
-A stable release requires a fresh [pre-release scan](.github/workflows/trivy.yml) on the exact `dev` commit. Fixable High and Critical findings block the release unless an explicitly approved, applicable waiver is active. Each waiver in `.trivyignore.yaml` names the advisory, scopes it to the affected path or package, includes a reason, and expires within 30 days. The report retains waived findings, and the weekly updater proposes removing obsolete waivers. Stable and prerelease publication use the image digests that passed the scan.
+### Docker / Self-Hosting
 
-### Docker
+Put the [Compose file](docker-compose.yml) and the [environment example](docs/examples/.env) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.
 
-Put the [Compose file](docker-compose.yml) and the [environment example](.env.example) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.
-
-To update a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files. For development builds, use `:dev` and `:tpm-dev`.
+To update a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files.
 
 Create the host directories for `/data`, `/cache`, and `/output`, and give your configured container user write access. The user also needs write access to the source folder when writing sidecars or moving originals.
 
@@ -123,10 +119,11 @@ Oubi writes tag sidecars, skips images that already have them, copies sorted ima
 | `/output` | Sorted images. |
 | `/data` | Saved tags, sorting history, gender overrides, web settings, and downloaded GPU environments. |
 | `/cache` | Downloaded model weights, kept across image updates. |
+| `/var/lib/oubi-tpm` | Host key in the optional TPM service volume. |
 
 #### AMD GPU tagging
 
-Use the `dev` image with the [AMD Compose override](docker-compose.amd.yml). The Linux Docker host needs a compatible GPU and an AMD driver that exposes `/dev/kfd` and the card's render device. Run the following commands on the server that runs Docker. See the [ROCm Docker guide](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.0/how-to/docker.html) for how device access works.
+Use the [AMD Compose override](docker-compose.amd.yml). The Linux Docker host needs a compatible GPU and an AMD driver that exposes `/dev/kfd` and the card's render device. Run the following commands on the server that runs Docker. See the [ROCm Docker guide](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.0/how-to/docker.html) for how device access works.
 
 1. List graphics cards and their render devices. If `lspci` is missing, install the `pciutils` package on the server.
 
@@ -164,7 +161,7 @@ Leave `OUBI_ROCM_ARCH=auto` to let Oubi detect the exposed AMD card. To find the
 
 #### NVIDIA GPU tagging
 
-Use the `dev` image with the [NVIDIA Compose override](docker-compose.nvidia.yml). The Linux Docker host needs a working NVIDIA driver and [NVIDIA Container Toolkit configured for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
+Use the [NVIDIA Compose override](docker-compose.nvidia.yml). The Linux Docker host needs a working NVIDIA driver and [NVIDIA Container Toolkit configured for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 
 Run `nvidia-smi -L` on the Docker host to check that the driver sees your cards. The NVIDIA override exposes them through the Container Toolkit. Pick the card by name in the Oubi header.
 
@@ -177,7 +174,7 @@ With `Auto`, Oubi chooses a compatible card. It selects a PyTorch CUDA build usi
 
 #### Cryptomator vaults
 
-Use the [Cryptomator Compose override](docker-compose.cryptomator.yml) with the `dev` channel on a Linux x86_64 host with FUSE. Set `OUBI_CRYPT` in `.env` to the full path on the server of the directory containing `vault.cryptomator`. The container user needs write access to that directory. FUSE requires a user name for the configured UID inside the container. The image provides one for the default UID `1000`.
+Use the [Cryptomator Compose override](docker-compose.cryptomator.yml) on a Linux host with FUSE. Set `OUBI_CRYPT` in `.env` to the full path on the server of the directory containing `vault.cryptomator`. The container user needs write access to that directory. FUSE requires a user name for the configured UID inside the container. The image provides one for the default UID `1000`.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml pull
@@ -206,7 +203,7 @@ Jobs run with the container and wait for an active operation to finish. A schedu
 
 If Compose recreates Oubi, an active run is marked **Interrupted**. The saved rule stays in the data volume and can run again from **Run** or at its next scheduled time.
 
-Schedules in regular folders work with the standard Compose setup. For scheduled Cryptomator jobs, add the [TPM Compose override](docker-compose.tpm.yml). The x86_64 Linux Docker host needs TPM 2.0 at `/dev/tpmrm0` and rootful Docker with ordinary UID mapping. The override runs a small Alpine service as the device owner, so it can open a `root:root` TPM device with mode `0600`. The service communicates with Oubi through a local socket. The numeric `PUID` from the usual Compose settings determines which user can connect.
+Schedules in regular folders work with the standard Compose setup. For scheduled Cryptomator jobs, add the [TPM Compose override](docker-compose.tpm.yml). The Linux Docker host needs TPM 2.0 at `/dev/tpmrm0` and rootful Docker with ordinary UID mapping. The override runs a small Ubuntu service as the device owner, so it can open a `root:root` TPM device with mode `0600`. The service communicates with Oubi through a local socket. The numeric `PUID` from the usual Compose settings determines which user can connect.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml -f docker-compose.tpm.yml pull
@@ -215,7 +212,7 @@ docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml -f docker
 
 Enter the Cryptomator password when adding a vault schedule. The TPM service generates the key automatically and protects the password with TPM 2.0, the host's machine ID, and the Secure Boot policy (PCR 7). Keep the `/data` and `oubi-tpm-keys` volumes when updating.
 
-If you switch an existing vault schedule from direct TPM access to the Alpine service, use **Edit** to enter the vault password again. Do the same if the saved password can no longer be decrypted after a hardware or key change.
+If you switch an existing vault schedule from direct TPM access to the TPM service, use **Edit** to enter the vault password again. Do the same if the saved password can no longer be decrypted after a hardware or key change.
 
 Oubi mounts the unlocked vault under `/mnt/oubi-crypt` inside the container, using a path permitted by Ubuntu's standard `fusermount3` AppArmor profile. Oubi can read the tags and sort history created by earlier versions.
 
@@ -236,5 +233,5 @@ The scripts and `Dockerfile` in this repository are licensed under `GPL-3.0-only
 | Transformers | [huggingface/transformers](https://github.com/huggingface/transformers) | `Apache-2.0` | Loads the tagger pipeline. |
 | timm | [huggingface/pytorch-image-models](https://github.com/huggingface/pytorch-image-models) | `Apache-2.0` | Required by the tagger model code. |
 | Pillow JPEG XL plugin | [Isotr0py/pillow-jpegxl-plugin](https://github.com/Isotr0py/pillow-jpegxl-plugin) | `GPL-3.0-or-later` | Shared decoder with a bundled license and [matching source distribution](https://pypi.org/project/pillow-jxl-plugin/1.3.8/#files). |
-| Cryptomator CLI | [cryptomator/cli](https://github.com/cryptomator/cli) | `AGPL-3.0-only` | Oubi bundles the upstream Linux x86_64 CLI and license for FUSE. The [CLI lock](dependencies/cryptomator.json) records the upstream archive checksum. The [runtime lock](dependencies/cryptomator-runtime.json) records the updated Java libraries. |
-| Go TPM | [google/go-tpm](https://github.com/google/go-tpm) | `Apache-2.0` | The Alpine service uses the library to seal and unseal the key used for scheduled vault credentials. |
+| Cryptomator CLI | [cryptomator/cli](https://github.com/cryptomator/cli) | `AGPL-3.0-only` | Oubi bundles the signed upstream Linux CLI archive for the target architecture and its license for FUSE. The [CLI lock](dependencies/cryptomator.json) records the upstream archive checksum. The [runtime lock](dependencies/cryptomator-runtime.json) records the updated Java libraries. |
+| Go TPM | [google/go-tpm](https://github.com/google/go-tpm) | `Apache-2.0` | The TPM service uses the library to seal and unseal the key used for scheduled vault credentials. |

@@ -1,0 +1,41 @@
+name: Weekly CI platform updates
+
+on:
+  schedule:
+    - cron: '0 9 * * 5'
+
+permissions: {}
+
+jobs:
+  propose:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      number: ${{ steps.update.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.OUBI_RELEASE_TOKEN }}
+          fetch-depth: 0
+      - id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/update-ci-platform.py
+          git add .github/workflows
+          bash scripts/propose-pr.sh platform 'Update CI runners to the latest Ubuntu LTS'
+
+  check:
+    needs: propose
+    if: ${{ needs.propose.outputs.number != '' }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/dependency-pr.yml
+    with:
+      number: ${{ needs.propose.outputs.number }}
+      merge: true

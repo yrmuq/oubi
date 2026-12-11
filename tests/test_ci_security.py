@@ -33,6 +33,7 @@ class SecurityPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as path:
             reports = Path(path)
             (reports / "source").write_text("a" * 40 + "\n")
+            (reports / "platform").write_text("linux/amd64\n")
             for target in ("repository", "oubi", "tpm"):
                 (reports / f"{target}.json").write_text('{"SchemaVersion":2,"ArtifactName":"candidate"}')
             with self.assertRaisesRegex(ValueError, "oubi: incomplete"):
@@ -45,6 +46,7 @@ class SecurityPolicyTests(unittest.TestCase):
             gate = reports / "gate"
             gate.mkdir()
             (reports / "source").write_text("a" * 40 + "\n")
+            (reports / "platform").write_text("linux/amd64\n")
             for target in ("repository", "oubi", "tpm"):
                 base = '{"SchemaVersion":2,"ArtifactName":"candidate","Results":[{"Target":"packages","Type":"debian"%s}]}'
                 finding = (',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1",'
@@ -59,42 +61,28 @@ class SecurityPolicyTests(unittest.TestCase):
                 reporting["eligible_findings"](reports, report)
 
     def test_friday_cutoff_applies_before_and_after_a_late_runner(self):
-        cutoff_at = script("deps-cutoff.py")["cutoff_at"]
+        cutoff_at = script("release-cutoff.py")["cutoff_at"]
         self.assertEqual(cutoff_at(datetime.fromisoformat("2026-12-04T16:59:59+00:00")).day, 27)
         self.assertEqual(cutoff_at(datetime.fromisoformat("2026-12-04T17:00:00+00:00")).day, 4)
         self.assertEqual(cutoff_at(datetime.fromisoformat("2026-12-05T05:10:00+00:00")).day, 4)
 
-    def test_delayed_prerelease_uses_the_retained_checkpoint(self):
-        select = script("deps-cutoff.py")["select"]
-        moment = datetime.fromisoformat("2026-12-04T17:01:00+00:00")
-        remote = lambda ref: "after" if ref.endswith("2026-12-04") else "before"
-        with patch.dict(select.__globals__, {"now": lambda: moment, "remote_commit": remote,
-                                              "checkpoint": lambda cutoff, **_: "after"}):
-            self.assertEqual(select(moment)[0], "after")
-        with patch.dict(select.__globals__, {"now": lambda: moment, "remote_commit": remote,
-                                              "checkpoint": lambda cutoff, **_: "before"}):
-            self.assertEqual(select(moment)[0], "")
-
-    def test_weekly_replay_requires_an_existing_friday_checkpoint(self):
-        select = script("deps-cutoff.py")["select"]
-        friday = datetime.fromisoformat("2026-12-04T17:00:00+00:00")
-        now = lambda: datetime.fromisoformat("2026-12-05T05:10:00+00:00")
-        refs = {"refs/tags/ci/deps-cutoff/2026-11-27": "before",
-                "refs/tags/ci/deps-cutoff/2026-12-04": "after"}
-        with patch.dict(select.__globals__, {"now": now, "remote_commit": lambda ref: refs.get(ref, "")}):
-            self.assertEqual(select(friday, recorded=True), ("after", friday))
-            with self.assertRaisesRegex(ValueError, "OUBI-CI-003"):
-                select(now(), recorded=True)
-            refs.pop("refs/tags/ci/deps-cutoff/2026-12-04")
-            with self.assertRaisesRegex(RuntimeError, "OUBI-CI-002"):
-                select(friday, recorded=True)
+    def test_delayed_weekly_release_uses_main_tip_before_cutoff(self):
+        source_at = script("release-cutoff.py")["source_at"]
+        cutoff = datetime.fromisoformat("2026-12-04T17:00:00+00:00")
+        activity = [
+            {"before": "at-cutoff", "after": "later", "timestamp": "2026-12-04T17:00:01Z"},
+            {"before": "previous", "after": "at-cutoff", "timestamp": "2026-12-04T16:59:59Z"},
+        ]
+        self.assertEqual(source_at("later", cutoff, activity), "at-cutoff")
+        with self.assertRaisesRegex(RuntimeError, "OUBI-CI-002"):
+            source_at("later", cutoff, activity[1:])
 
     def test_pypi_fix_requires_a_wheel_for_the_container_platform(self):
         compatible = script("triage-security.py")["wheel_platform"]
         self.assertTrue(compatible("demo-1.0-py3-none-any.whl"))
         self.assertTrue(compatible("demo-1.0-cp311-abi3-manylinux_2_36_x86_64.whl"))
-        self.assertFalse(compatible("demo-1.0-cp312-cp312-manylinux_2_40_x86_64.whl"))
-        self.assertFalse(compatible("demo-1.0-cp312-cp312-macosx_12_0_arm64.whl"))
+        self.assertFalse(compatible("demo-1.0-cp314-cp314-manylinux_2_41_x86_64.whl"))
+        self.assertFalse(compatible("demo-1.0-cp314-cp314-macosx_12_0_arm64.whl"))
 
     def test_java_pin_covers_all_verified_fixes_for_the_same_package(self):
         verify = script("triage-security.py")["verify"]
@@ -108,3 +96,18 @@ class SecurityPolicyTests(unittest.TestCase):
                 verified, java, *_ = verify({"findings": rows})
                 self.assertEqual(verified, rows)
                 self.assertEqual(java[name]["version"], "1.5.34")
+
+    def test_go_toolchain_fix_covers_both_architectures_and_all_advisories(self):
+        verify = script("triage-security.py")["verify"]
+        row = {"type": "gobinary", "name": "stdlib", "installed": "v1.26.8", "status": "fixed",
+               "variant": "tpm", "platform": "linux/arm64"}
+        rows = [row | {"fixed": "1.26.9, 1.27.2"}, row | {"fixed": "1.26.10, 1.27.3"},
+                row | {"fixed": "1.26.11"}]
+
+        def download(url):
+            return b"published toolchain" if "go1.26.11" not in url or "linux-amd64" in url else None
+
+        with patch.dict(verify.__globals__, {"download": download}):
+            verified, _, _, _, toolchain = verify({"findings": rows})
+        self.assertEqual(verified, rows[:2])
+        self.assertEqual(toolchain, "go1.26.10")

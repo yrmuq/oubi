@@ -1,6 +1,9 @@
 name: Build and verify the Oubi containers
-description: Build and test both amd64 containers and optionally retain their OCI archives.
+description: Build and test both containers for the selected native architecture.
 inputs:
+  architecture:
+    description: OCI target architecture on the matching runner.
+    default: amd64
   labels:
     description: Optional OCI labels to apply to both images.
     default: ''
@@ -24,14 +27,12 @@ runs:
       run: |
         sh scripts/install-oci-tools.sh
         mkdir -p "$ARCHIVES"
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      with:
-        driver-opts: image=moby/buildkit:buildx-stable-1
-    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       if: ${{ inputs.oubi-ref == '' }}
       with:
         context: .
-        platforms: linux/amd64
+        platforms: linux/${{ inputs.architecture }}
         pull: true
         load: ${{ inputs.archives == '' }}
         outputs: ${{ inputs.archives != '' && format('type=oci,dest={0}/oubi.tar', inputs.archives) || '' }}
@@ -39,14 +40,14 @@ runs:
         sbom: false
         tags: oubi:smoke
         labels: ${{ inputs.labels }}
-        cache-from: type=gha,scope=oubi-linux-amd64-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
-        cache-to: type=gha,mode=max,scope=oubi-linux-amd64-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
-    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        cache-from: type=gha,scope=oubi-linux-${{ inputs.architecture }}-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
+        cache-to: type=gha,mode=max,scope=oubi-linux-${{ inputs.architecture }}-${{ hashFiles('Dockerfile', 'requirements.txt', 'dependencies/**') }}
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       if: ${{ inputs.tpm-ref == '' }}
       with:
         context: .
         file: tpm/Dockerfile
-        platforms: linux/amd64
+        platforms: linux/${{ inputs.architecture }}
         pull: true
         load: ${{ inputs.archives == '' }}
         outputs: ${{ inputs.archives != '' && format('type=oci,dest={0}/tpm.tar', inputs.archives) || '' }}
@@ -54,8 +55,8 @@ runs:
         sbom: false
         tags: oubi-tpm:smoke
         labels: ${{ inputs.labels }}
-        cache-from: type=gha,scope=oubi-tpm-linux-amd64-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
-        cache-to: type=gha,mode=max,scope=oubi-tpm-linux-amd64-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
+        cache-from: type=gha,scope=oubi-tpm-linux-${{ inputs.architecture }}-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
+        cache-to: type=gha,mode=max,scope=oubi-tpm-linux-${{ inputs.architecture }}-${{ hashFiles('tpm/Dockerfile', 'tpm/go.*', 'dependencies/os-refresh.txt') }}
     - name: Load the exact archives for startup checks
       if: ${{ inputs.archives != '' }}
       shell: bash
@@ -74,10 +75,12 @@ runs:
         skopeo copy "oci-archive:$ARCHIVES/tpm.tar" docker-daemon:oubi-tpm:smoke
     - name: Test with the candidate's Python and installed packages
       shell: bash
+      env:
+        ARCHITECTURE: ${{ inputs.architecture }}
       run: |
         docker run --rm --network none --user "$(id -u):$(id -g)" \
           -e PYTHONPATH=/opt/oubi -v "$PWD:/source:ro" -w /source \
           --entrypoint python oubi:smoke -m unittest discover -s tests
         sh scripts/check.sh --shell
-        sh scripts/smoke-container.sh oubi:smoke linux/amd64
+        sh scripts/smoke-container.sh oubi:smoke "linux/$ARCHITECTURE"
         sh scripts/smoke-tpm.sh oubi-tpm:smoke oubi:smoke

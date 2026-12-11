@@ -13,6 +13,14 @@ def numeric_version(version):
     return tuple(map(int, re.match(r"\d+([.]\d+)*", version).group().split(".")))
 
 def main(plan):
+    if toolchain := plan["go_toolchain"]:
+        path = Path("tpm/go.mod")
+        original = path.read_text()
+        current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", original, re.M)
+        if not current:
+            raise ValueError("Missing versioned Go toolchain directive")
+        if numeric_version(current[1]) < numeric_version(toolchain.removeprefix("go")):
+            path.write_text(re.sub(r"^toolchain go\d+\.\d+\.\d+$", f"toolchain {toolchain}", original, flags=re.M))
     paths = (Path("dependencies/pip.txt"), Path("dependencies/jxl.txt"))
     for path in paths:
         name, installed = path.read_text().strip().split("==", 1)
@@ -26,16 +34,6 @@ def main(plan):
         if not existing or jar_version(existing) < jar_version(fix):
             current[coordinate] = fix
     path.write_text(json.dumps(list(current.values()), indent=2) + "\n")
-
-    if update := plan.get("go_base"):
-        version, base = update
-        dockerfile = Path("tpm/Dockerfile")
-        content = dockerfile.read_text()
-        match = re.search(r"(?m)^(FROM )golang:(\d+\.\d+\.\d+)-[^ ]+( AS build)$", content)
-        if not match:
-            raise ValueError("No matching Go build stage")
-        if numeric_version(match[2]) < numeric_version(version):
-            dockerfile.write_text(content[:match.start()] + match[1] + base + match[3] + content[match.end():])
 
 
 if __name__ == "__main__":

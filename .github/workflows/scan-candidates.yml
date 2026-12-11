@@ -1,0 +1,137 @@
+name: Scan source and candidate images
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      architectures:
+        type: string
+        required: true
+      candidate-prefix:
+        type: string
+        required: true
+      report-prefix:
+        type: string
+        required: true
+      channel:
+        type: string
+        default: dev
+      block:
+        type: boolean
+        default: false
+      review-waivers:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: ${{ fromJSON(inputs.architectures) }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.candidate-prefix }}-${{ inputs.source }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/oubi-candidates
+      - if: ${{ inputs.channel != 'dev' }}
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          IMAGE: ghcr.io/yrmuq/oubi
+          SOURCE_SHA: ${{ inputs.source }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: bash scripts/publish-image.sh stage
+      - name: Verify the scan inputs
+        id: targets
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          TARGET_ARCH: ${{ matrix.architecture }}
+          ARCHIVES: ${{ runner.temp }}/oubi-candidates/${{ inputs.candidate-prefix }}-${{ inputs.source }}-${{ matrix.architecture }}
+          REPORTS: ${{ runner.temp }}/oubi-reports/${{ inputs.report-prefix }}-${{ inputs.source }}-${{ matrix.architecture }}
+        run: |
+          bash scripts/scan-candidates.sh
+          echo "REPORTS=$REPORTS" >> "$GITHUB_ENV"
+      - name: Scan the repository
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: ${{ env.REPORTS }}/no-ignore.yaml
+        with:
+          cache: false
+          cache-dir: ${{ steps.targets.outputs.cache }}
+          trivy-config: ${{ env.REPORTS }}/no-ignore.yaml
+          scanners: vuln
+          format: json
+          output: ${{ env.REPORTS }}/repository.json
+          version: latest
+          scan-type: fs
+      - name: Scan the Oubi image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: ${{ env.REPORTS }}/no-ignore.yaml
+        with:
+          cache: false
+          cache-dir: ${{ steps.targets.outputs.cache }}
+          trivy-config: ${{ env.REPORTS }}/no-ignore.yaml
+          scanners: vuln
+          format: json
+          output: ${{ env.REPORTS }}/oubi.json
+          skip-setup-trivy: true
+          input: ${{ steps.targets.outputs.oubi }}
+          timeout: 12m
+      - name: Scan the TPM image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IGNOREFILE: ${{ env.REPORTS }}/no-ignore.yaml
+        with:
+          cache: false
+          cache-dir: ${{ steps.targets.outputs.cache }}
+          trivy-config: ${{ env.REPORTS }}/no-ignore.yaml
+          scanners: vuln
+          format: json
+          output: ${{ env.REPORTS }}/tpm.json
+          skip-setup-trivy: true
+          input: ${{ steps.targets.outputs.tpm }}
+      - name: Export unfiltered SARIF
+        run: |
+          for target in repository oubi tpm; do
+            trivy convert --config "$REPORTS/no-ignore.yaml" --ignorefile "$REPORTS/no-ignore.yaml" \
+              --format sarif --output "$REPORTS/$target.sarif" "$REPORTS/$target.json"
+          done
+      - name: Evaluate waivers against the Trivy reports
+        if: ${{ inputs.block || inputs.review-waivers }}
+        shell: bash
+        env:
+          REVIEW_WAIVERS: ${{ inputs.review-waivers }}
+        run: python3 scripts/trivy-waivers.py "$REPORTS" "$REVIEW_WAIVERS"
+      - name: Write all findings and evaluate the gate
+        shell: bash
+        env:
+          BLOCK_FIXABLE: ${{ inputs.block }}
+        run: python3 scripts/report-vulnerabilities.py "$REPORTS" "$BLOCK_FIXABLE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ inputs.report-prefix }}-${{ inputs.source }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/oubi-reports
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

@@ -11,16 +11,16 @@ git config user.email "test@example.com"
 git config user.name "test"
 git add VERSION
 git commit -q -m "init"
-stable=$(sh bump-version.sh stable VERSION)
+stable=$(sh bump-version.sh feature VERSION)
 [ "$stable" = "1.5.0" ]
-pre=$(sh bump-version.sh prerelease VERSION)
+pre=$(sh bump-version.sh weekly VERSION)
 [ "$pre" = "1.4.1" ]
 git tag v1.4.7
-pre=$(sh bump-version.sh prerelease VERSION)
+pre=$(sh bump-version.sh weekly VERSION)
 [ "$pre" = "1.4.8" ]
-pre=$(sh bump-version.sh prerelease VERSION 1.4.12 sha-xyz 1.5.30)
+pre=$(sh bump-version.sh weekly VERSION 1.4.12 sha-xyz 1.5.30)
 [ "$pre" = "1.4.13" ]
 printf '0.0.0\n' > VERSION
-stable=$(sh bump-version.sh stable VERSION)
+stable=$(sh bump-version.sh feature VERSION)
 [ "$stable" = "0.1.0" ]
 echo ok

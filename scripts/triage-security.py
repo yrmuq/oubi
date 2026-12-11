@@ -20,9 +20,9 @@ spec = spec_from_file_location("report_vulnerabilities", Path(__file__).with_nam
 REPORT = module_from_spec(spec)
 spec.loader.exec_module(REPORT)
 
-registry_spec = spec_from_file_location("registry_pins", Path(__file__).with_name("registry-digest.py"))
-REGISTRY = module_from_spec(registry_spec)
-registry_spec.loader.exec_module(REGISTRY)
+waiver_spec = spec_from_file_location("trivy_waivers", Path(__file__).with_name("trivy-waivers.py"))
+WAIVERS = module_from_spec(waiver_spec)
+waiver_spec.loader.exec_module(WAIVERS)
 
 
 @lru_cache(maxsize=None)
@@ -49,80 +49,71 @@ def image(dockerfile, stage):
     raise ValueError(f"No pinned image for {dockerfile} stage {stage}")
 
 
-def package_platform(row):
-    return (row["variant"], row["type"], row["advisory"], row["name"])
-
-
-def os_fixes(rows, platform):
-    selected = [row for row in rows if row["type"] == platform and NAME.fullmatch(row["name"]) and versions(row)]
+def os_fixes(rows):
+    selected = [row for row in rows if row["type"] == "ubuntu" and NAME.fullmatch(row["name"]) and versions(row)]
     if not selected:
-        return set()
-    if platform == "debian":
-        base = image("Dockerfile", "python-base")
-        shell = '''
+        return []
+    script = r"""
+if [ -n "$OUBI_ARM" ]; then
+    dpkg --add-architecture arm64
+    sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+    . /etc/os-release
+    printf 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ %s main universe\n'         "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-security" >/etc/apt/sources.list.d/arm64.list
+fi
 apt-get -o Acquire::Retries=3 update >&2
 while [ "$#" -ge 3 ]; do
     package=$1 fixed=$2 index=$3
     shift 3
     for candidate in $(apt-cache madison "$package" | cut -d '|' -f 2); do
         if dpkg --compare-versions "$candidate" ge "$fixed"; then
-            printf '%s\n' "$index"
+            printf '%s %s\n' "$index" "$candidate"
             break
         fi
     done
 done
-'''
-    else:
-        base = image("tpm/Dockerfile", "runtime")
-        shell = '''
-apk update >&2
-while [ "$#" -ge 3 ]; do
-    package=$1 fixed=$2 index=$3
-    shift 3
-    for result in $(apk search -x "$package"); do
-        candidate=${result#"$package-"}
-        case "$(apk version -t "$candidate" "$fixed")" in
-            '>'|'=') printf '%s\n' "$index"; break ;;
-        esac
-    done
-done
-'''
+"""
     args = [value for index, row in enumerate(selected) for version in versions(row)
-            for value in (row["name"], version, str(index))]
-    indexes = subprocess.check_output(["docker", "run", "--rm", base, "sh", "-ec", shell, "oubi-triage", *args],
-                                      text=True, timeout=150).splitlines()
-    return {package_platform(selected[int(index)]) for index in indexes}
+            for value in (row["name"] + ":" + row["platform"].removeprefix("linux/"), version, str(index))]
+    result = subprocess.check_output(
+        ["docker", "run", "--rm", "-e", f"OUBI_ARM={int(any(r['platform'] == 'linux/arm64' for r in selected)) or ''}",
+         image("Dockerfile", "python-base"), "sh", "-ec", script, "oubi-triage", *args], text=True, timeout=240,
+    )
+    return [(selected[int(index)], version) for index, version in (line.split() for line in result.splitlines())]
 
 
-def wheel_platform(filename):
-    stem, sep, suffix = filename.rpartition(".")
-    if suffix != "whl" or not sep:
+def python_version():
+    value = subprocess.check_output(["sh", "scripts/python-base.sh", "version"], text=True).strip()
+    return tuple(value.split("."))
+
+
+def wheel_platform(filename, platform="linux/amd64"):
+    if not filename.endswith(".whl"):
         return False
-    _, python_tags, abi, platform_tags = stem.rsplit("-", 3)
-    version = re.search(r"python:(\d+)\.(\d+)", image("Dockerfile", "python-base"))
-    major, minor = version.groups()
-    for tag in python_tags.split("."):
-        if tag in {f"cp{major}{minor}", f"py{major}", f"py{major}{minor}"}:
-            break
-        if abi == "abi3" and re.fullmatch(rf"cp{major}[0-9]+", tag) and int(tag[3:]) <= int(minor):
-            break
-    else:
+    _, python_tags, abi, platform_tags = filename[:-4].rsplit("-", 3)
+    major, minor = python_version()
+    tags = {f"cp{major}{minor}", f"py{major}", f"py{major}{minor}"}
+    compatible = tags.intersection(python_tags.split("."))
+    if not compatible and abi == "abi3":
+        compatible = any(re.fullmatch(rf"cp{major}[0-9]+", tag) and int(tag[3:]) <= int(minor)
+                         for tag in python_tags.split("."))
+    if not compatible:
         return False
-    for platform in platform_tags.split("."):
-        if platform in {"any", "linux_x86_64"}:
+    machine = {"linux/amd64": "x86_64", "linux/arm64": "aarch64"}[platform]
+    for tag in platform_tags.split("."):
+        if tag in {"any", f"linux_{machine}", f"manylinux2014_{machine}"}:
             return True
-        baseline = re.fullmatch(r"manylinux_(\d+)_(\d+)_x86_64", platform)
-        if baseline and tuple(map(int, baseline.groups())) <= (2, 36):
-            return True
-        if platform in {"manylinux1_x86_64", "manylinux2010_x86_64", "manylinux2014_x86_64"}:
+        baseline = re.fullmatch(rf"manylinux_(\d+)_(\d+)_{machine}", tag)
+        if baseline and tuple(map(int, baseline.groups())) <= (2, 40):
             return True
     return False
 
+
 def python_fix(row):
+    platforms = ("linux/amd64", "linux/arm64") if row["platform"] == "source" else (row["platform"],)
     for version in versions(row):
         raw = download(f"https://pypi.org/pypi/{quote(row['name'], safe='')}/{quote(version, safe='')}/json")
-        if raw and any(file["packagetype"] == "bdist_wheel" and wheel_platform(file["filename"]) and not file.get("yanked")
-                       for file in json.loads(raw)["urls"]):
+        if raw and all(any(file["packagetype"] == "bdist_wheel" and wheel_platform(file["filename"], target)
+                           and not file.get("yanked") for file in json.loads(raw)["urls"]) for target in platforms):
             return version
     return ""
 
@@ -132,8 +123,7 @@ def java_fix(row):
     if not separator or not NAME.fullmatch(group) or not NAME.fullmatch(name):
         return None
     for version in versions(row):
-        if not re.fullmatch(r"\d+(?:\.\d+)+(?:-jre|-android)?", version) or \
-                version.split(".", 1)[0] != row["installed"].split(".", 1)[0]:
+        if not re.fullmatch(r"\d+(?:\.\d+)+(?:-jre|-android)?", version):
             continue
         if row["installed"].endswith("-jre"):
             version = version.removesuffix("-android")
@@ -164,71 +154,77 @@ def go_fix(row):
     return ""
 
 
-def go_toolchain_fix(row):
-    base = image("tpm/Dockerfile", "build")
-    match = re.fullmatch(r"golang:(\d+\.\d+\.\d+)(-alpine[\d.]+)@sha256:[a-f0-9]{64}", base)
-    if not match:
-        return None
-    deployed, alpine = match.groups()
-    for version in versions(row):
-        version = version.removeprefix("go").removeprefix("v")
-        if not re.fullmatch(r"\d+\.\d+\.\d+", version) or \
-                version.rsplit(".", 1)[0] != deployed.rsplit(".", 1)[0]:
-            continue
-        try:
-            replacement = REGISTRY.digest("library/golang", version + alpine).removeprefix("library/")
-        except HTTPError as error:
-            if error.code == 404:
-                continue
-            raise
-        return version, replacement
-    return None
+def numeric_version(version):
+    match = re.match(r"(?:go|v)?(?:\d+:)?(\d+(?:\.\d+)*)", version)
+    return tuple(map(int, match[1].split("."))) if match else ()
 
-def verify(report):
-    rows = [row for row in report["findings"] if REPORT.fixable(row) and (NAME.fullmatch(row["name"]) or GO_MODULE.fullmatch(row["name"]))]
-    os_matches = os_fixes(rows, "debian") | os_fixes(rows, "alpine")
-    verified, java, modules, wheels = [], {}, {}, {}
-    go_base = None
+
+def correct_series(row, version, kind):
+    current, fixed = numeric_version(row["installed"]), numeric_version(version)
+    return bool(current and fixed and (fixed[0] != current[0]) == (kind == "major"))
+
+
+def verify(report, kind="minor"):
+    rows = [row for row in report["findings"] if REPORT.fixable(row) and
+            (NAME.fullmatch(row["name"]) or GO_MODULE.fullmatch(row["name"]))]
+    verified = [row for row, version in os_fixes(rows) if correct_series(row, version, kind)]
+    toolchain = ""
     for row in rows:
-        kind, name = row["type"], row["name"]
-        if package_platform(row) in os_matches:
-            verified.append(row)
-        elif kind in {"pip", "python-pkg", "pipenv", "poetry", "uv"} and (version := python_fix(row)):
-            wheels[name] = version
-            verified.append(row)
-        elif kind in {"jar", "pom"} and (fixed := java_fix(row)):
-            previous = java.get(name)
-            if previous is None or java_version(fixed) > java_version(previous):
-                java[name] = fixed
-            verified.append(row)
-        elif kind == "gobinary" and name == "stdlib" and (toolchain := go_toolchain_fix(row)):
-            if go_base is None or tuple(map(int, toolchain[0].split("."))) > tuple(map(int, go_base[0].split("."))):
-                go_base = toolchain
-            verified.append(row)
-        elif kind in {"gomod", "gobinary"} and (fixed := go_fix(row)):
-            modules[name] = fixed
-            verified.append(row)
-    return verified, java, modules, wheels, go_base
+        if row["type"] != "gobinary" or row["name"] != "stdlib":
+            continue
+        for fixed in versions(row):
+            if not re.fullmatch(r"(?:go|v)?\d+\.\d+\.\d+", fixed) or not correct_series(row, fixed, kind):
+                continue
+            tag = "go" + fixed.removeprefix("go").removeprefix("v")
+            if all(download(f"https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-{tag}.linux-{arch}.info")
+                   for arch in ("amd64", "arm64")):
+                toolchain = max(toolchain, tag, key=numeric_version)
+                verified.append(row)
+                break
+    java, modules, wheels = {}, {}, {}
+    for row in rows:
+        ecosystem, name = row["type"], row["name"]
+        if ecosystem in {"pip", "python-pkg", "pipenv", "poetry", "uv"} and (version := python_fix(row)):
+            if correct_series(row, version, kind):
+                wheels[name] = max((wheels.get(name, version), version), key=numeric_version)
+                verified.append(row)
+        elif ecosystem in {"jar", "pom"} and (fixed := java_fix(row)):
+            if correct_series(row, fixed["version"], kind):
+                java[name] = max((java.get(name, fixed), fixed), key=java_version)
+                verified.append(row)
+        elif ecosystem in {"gomod", "gobinary"} and (version := go_fix(row)):
+            if correct_series(row, version, kind):
+                modules[name] = max((modules.get(name, version), version), key=numeric_version)
+                verified.append(row)
+    return verified, java, modules, wheels, toolchain
 
 
-def main(raw, source, plan_file):
-    directory = Path(raw)
-    report = REPORT.findings(directory)
-    if report["source"] != source or report != json.loads((directory / "findings.json").read_text()):
-        raise ValueError("The scan artifact does not match the selected deps commit")
-    if not (directory / "waivers.json").is_file():
-        raise ValueError("The weekly scan is missing its waiver review")
-    eligible = REPORT.eligible_findings(directory, report)
-    verified, java, modules, wheels, go_base = verify({"findings": eligible})
+def main(raw, source, plan_file, kind):
+    directories = sorted(Path(raw).glob(f"trivy-report-{source}-*"))
+    expected = {"amd64", "arm64"} if Path("dependencies/cpu-arm64.lock.txt").is_file() else {"amd64"}
+    if {directory.name.rsplit("-", 1)[1] for directory in directories} != expected:
+        raise ValueError("OUBI-CI-010: Missing a Trivy report for the selected main commit")
+    eligible = {}
+    policies = []
+    for directory in directories:
+        report = REPORT.findings(directory)
+        if report["source"] != source or report != json.loads((directory / "findings.json").read_text()):
+            raise ValueError("OUBI-CI-011: The scan artifact does not match the selected main commit")
+        policies.extend(json.loads((directory / "waivers.json").read_text()))
+        for row in REPORT.eligible_findings(directory, report):
+            eligible[tuple(row.values())] = row
+    entries = WAIVERS.load_waivers(Path(".trivyignore.yaml"))
+    if kind == "minor" and (remaining := [entry for entry in entries if entry in policies]) != entries:
+        WAIVERS.write_policy(plan_file.with_name("waivers.yaml"), remaining)
+    verified, java, modules, wheels, toolchain = verify({"findings": list(eligible.values())}, kind)
     plan_file.write_text(json.dumps({"source": source, "findings": verified, "java": java,
-                                     "go": modules, "python": wheels, "go_base": go_base}, indent=2) + "\n")
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        pending = [row for row in eligible if REPORT.fixable(row) and row not in verified]
-        print(f"\nVerified released fixes: {len(verified)}. Findings awaiting a compatible source: {len(pending)}.", file=summary)
-        for row in pending:
+                                     "go": modules, "go_toolchain": toolchain, "python": wheels}, indent=2) + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        print(f"\nVerified released {kind} fixes: {len(verified)}.", file=summary)
+        for row in verified:
             print(f"- {REPORT.summary_cell(row['advisory'])} / {REPORT.summary_cell(row['name'])}"
                   f" / {REPORT.summary_cell(row['variant'])}", file=summary)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], Path(sys.argv[3]))
+    main(sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4])
