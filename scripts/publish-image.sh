@@ -29,6 +29,14 @@ weekly_record() {
     printf 'ci/weekly-release/%s' "$CUTOFF"
 }
 
+candidate_tag() {
+    if [[ $channel == dev ]]; then
+        printf '%s:%sdev-sha-%s' "$image" "$1" "$2"
+    else
+        printf '%s:%ssha-%s-%s' "$image" "$1" "$2" "$3"
+    fi
+}
+
 prepare() {
     local base version source architecture='["amd64"]' latest record tags platform variant prefix ref digest restored='{}'
     local -a allocated=()
@@ -79,8 +87,7 @@ prepare() {
         for variant in oubi tpm; do
             prefix=''
             if [[ $variant == tpm ]]; then prefix=tpm-; fi
-            ref="$image:${prefix}sha-$source"
-            if [[ $channel != dev ]]; then ref+="-$platform"; fi
+            ref=$(candidate_tag "$prefix" "$source" "$platform")
             if digest=$(existing_digest "$ref"); then
                 restored=$(jq -c --arg key "$variant-$platform" --arg ref "$image@$digest" '.[$key] = $ref' <<<"$restored")
             elif [[ $? != 1 ]]; then
@@ -244,13 +251,12 @@ publish() {
         for architecture in "${architectures[@]}"; do
             archive="$ARCHIVES/candidates-$SOURCE_SHA-$architecture/$variant.tar"
             digest=$(python3 scripts/image-manifest.py "$archive" "$SOURCE_SHA" "$RELEASE_VERSION" "$architecture")
-            target="$image:${prefix}sha-$SOURCE_SHA"
+            target=$(candidate_tag "$prefix" "$SOURCE_SHA" "$architecture")
             if [[ $channel != dev ]]; then
                 [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/source") == "$SOURCE_SHA" ]]
                 [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/platform") == "linux/$architecture" ]]
                 (cd "$ARCHIVES/candidates-$SOURCE_SHA-$architecture" && sha256sum --strict -c "$REPORTS/scanned-$SOURCE_SHA-$architecture/archives.sha256")
                 [[ $(cat "$REPORTS/scanned-$SOURCE_SHA-$architecture/$variant.digest") == "$digest" ]]
-                target+="-$architecture"
             fi
             immutable_image "$archive" "$target" "$digest"
             references+=("$image@$digest")
