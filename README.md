@@ -82,7 +82,7 @@ Put optional gender overrides in `genders.csv` under the data directory as heade
 | Architecture | Status |
 | :--- | :---: |
 | `x86_64` | ✅ |
-| `arm64` | ❌ |
+| `arm64` | ✅ |
 
 The container uses CPU inference by default. On Linux x86_64 with compatible hardware, the web interface can install optional ROCm or CUDA packages in the data volume.
 
@@ -98,7 +98,7 @@ Stable publication uses the container digests that passed Trivy. Fixable High an
 
 Put the [Compose file](docker-compose.yml) and the [environment example](docs/examples/.env) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.
 
-To update a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files.
+For an arm64 installation or an update to a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files.
 
 Create the host directories for `/data`, `/cache`, and `/output`, and give your configured container user write access. The user also needs write access to the source folder when writing sidecars or moving originals.
 
