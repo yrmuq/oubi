@@ -96,3 +96,18 @@ class SecurityPolicyTests(unittest.TestCase):
                 verified, java, *_ = verify({"findings": rows})
                 self.assertEqual(verified, rows)
                 self.assertEqual(java[name]["version"], "1.5.34")
+
+    def test_go_toolchain_fix_covers_both_architectures_and_all_advisories(self):
+        verify = script("triage-security.py")["verify"]
+        row = {"type": "gobinary", "name": "stdlib", "installed": "v1.26.8", "status": "fixed",
+               "variant": "tpm", "platform": "linux/arm64"}
+        rows = [row | {"fixed": "1.26.9, 1.27.2"}, row | {"fixed": "1.26.10, 1.27.3"},
+                row | {"fixed": "1.26.11"}]
+
+        def download(url):
+            return b"published toolchain" if "go1.26.11" not in url or "linux-amd64" in url else None
+
+        with patch.dict(verify.__globals__, {"download": download}):
+            verified, _, _, _, toolchain = verify({"findings": rows})
+        self.assertEqual(verified, rows[:2])
+        self.assertEqual(toolchain, "go1.26.10")

@@ -25,6 +25,7 @@ jobs:
         run: |
           git diff --check "$BEFORE" "$HEAD_SHA"
           program=$(sh scripts/program-changes.sh "$BEFORE" "$HEAD_SHA")
+          if ! git diff --quiet "$BEFORE" "$HEAD_SHA" -- VERSION; then program=true; fi
           echo "program=$program" >> "$GITHUB_OUTPUT"
           ruby -ryaml -e 'ARGV.each { |file| YAML.parse_file(file) }' .github/dependabot.yml .github/workflows/*.yml .github/actions/*/action.yml
           sh scripts/check.sh --shell

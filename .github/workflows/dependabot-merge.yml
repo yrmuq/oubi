@@ -1,32 +1,26 @@
 name: Validate Dependabot changes
 
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions: {}
 
 jobs:
-  metadata:
+  dispatch:
     if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft }}
     runs-on: ubuntu-26.04
     permissions:
+      actions: write
       contents: read
       pull-requests: read
-    outputs:
-      minor: ${{ steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' }}
     steps:
       - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         id: metadata
-
-  check:
-    needs: metadata
-    permissions:
-      actions: write
-      contents: write
-      pull-requests: write
-    uses: ./.github/workflows/dependency-pr.yml
-    with:
-      number: ${{ format('{0}', github.event.pull_request.number) }}
-      merge: ${{ needs.metadata.outputs.minor == 'true' }}
+      - name: Dispatch the dependency checks on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MERGE: ${{ steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch' }}
+        run: gh workflow run dependency-pr.yml --repo "$GITHUB_REPOSITORY" --ref main -f number="$PR" -f merge="$MERGE"

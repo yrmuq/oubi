@@ -1,6 +1,16 @@
 name: Validate a dependency merge candidate
 
 on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Dependency pull request number
+        required: true
+        type: string
+      merge:
+        description: Merge the verified non-major update
+        required: true
+        type: boolean
   workflow_call:
     inputs:
       number:
@@ -14,6 +24,7 @@ permissions: {}
 
 jobs:
   identify:
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -31,7 +42,11 @@ jobs:
         run: |
           [[ $PR =~ ^[1-9][0-9]*$ ]]
           endpoint="repos/$GITHUB_REPOSITORY"
-          data=$(gh api "$endpoint/pulls/$PR")
+          for attempt in 1 2 3 4 5; do
+            data=$(gh api "$endpoint/pulls/$PR")
+            if [[ $(jq -r '.mergeable' <<<"$data") != null ]]; then break; fi
+            if (( attempt < 5 )); then sleep 3; fi
+          done
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .state == "open" and (.draft | not) and .base.ref == "main" and .head.repo.full_name == $repo and
             ((.user.login == "dependabot[bot]" and (.head.ref | startswith("dependabot/"))) or

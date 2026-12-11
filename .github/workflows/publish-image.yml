@@ -93,42 +93,18 @@ jobs:
   scan:
     needs: [prepare, build]
     if: ${{ inputs.channel != 'dev' }}
-    strategy:
-      matrix:
-        architecture: ${{ fromJSON(needs.prepare.outputs.architectures || '["amd64"]') }}
-    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
-    timeout-minutes: 25
     permissions:
       contents: read
-    env:
-      SOURCE_SHA: ${{ needs.prepare.outputs.source }}
-      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/oubi-candidates
-      - run: bash scripts/publish-image.sh stage
-      - uses: ./.github/actions/scan-candidate
-        with:
-          architecture: ${{ matrix.architecture }}
-          sha: ${{ needs.prepare.outputs.source }}
-          version: ${{ needs.prepare.outputs.version }}
-          archives: ${{ runner.temp }}/oubi-candidates/candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          reports: ${{ runner.temp }}/oubi-reports/scanned-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          block: 'true'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: scanned-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/oubi-reports
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
+    uses: ./.github/workflows/scan-candidates.yml
+    with:
+      ref: ${{ inputs.ref }}
+      source: ${{ needs.prepare.outputs.source }}
+      version: ${{ needs.prepare.outputs.version }}
+      architectures: ${{ needs.prepare.outputs.architectures }}
+      candidate-prefix: candidates
+      report-prefix: scanned
+      channel: ${{ inputs.channel }}
+      block: true
 
   publish:
     needs: [prepare, build, scan]

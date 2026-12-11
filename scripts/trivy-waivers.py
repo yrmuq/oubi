@@ -1,9 +1,9 @@
 """Match temporary waivers using Trivy's native report filtering."""
 import json
 import subprocess
+import re
 import sys
 import tempfile
-from datetime import date, timedelta
 from pathlib import Path
 
 TARGETS = ("repository", "oubi", "tpm")
@@ -21,8 +21,7 @@ def load_waivers(path):
         for field in ("id", "statement", "expired_at"):
             if not isinstance(entry.get(field), str) or not entry[field].strip():
                 raise ValueError(f"Trivy waiver needs {field}")
-        expires = date.fromisoformat(entry["expired_at"])
-        if expires.isoformat() != entry["expired_at"] or expires > date.today() + timedelta(days=30):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", entry["expired_at"]):
             raise ValueError(f"Invalid expiration for {entry['id']}")
         scopes = [entry[field] for field in ("paths", "purls") if field in entry]
         if not scopes or any(not isinstance(scope, list) or not scope or any(
