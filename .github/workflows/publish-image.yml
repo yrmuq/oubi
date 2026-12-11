@@ -165,3 +165,13 @@ jobs:
         run: |
           bash scripts/publish-image.sh publish
           echo 'released=true' >> "$GITHUB_OUTPUT"
+
+  checksums:
+    needs: [prepare, publish]
+    if: ${{ inputs.channel != 'dev' && needs.publish.outputs.released == 'true' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-checksums.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      source: ${{ needs.prepare.outputs.source }}

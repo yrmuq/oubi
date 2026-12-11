@@ -1,0 +1,44 @@
+name: Publish stable release checksums
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Current stable version without the v prefix
+        type: string
+        required: true
+      source:
+        description: Exact commit referenced by the stable tag
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  checksums:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    concurrency:
+      group: oubi-publish
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/install-oci-tools.sh
+      - name: Publish and verify SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ inputs.source }}
+        run: bash .github/scripts/release-checksums.sh

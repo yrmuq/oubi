@@ -94,6 +94,8 @@ Dependency and security updates target `main`. The weekly Trivy scan checks the 
 
 Stable publication uses the container digests that passed Trivy. Fixable High and Critical findings block publication unless an applicable, explicitly approved waiver is active. The report retains waived findings, and the weekly updater proposes removing obsolete waivers.
 
+The `SHA256SUMS` release asset lists the digests of the published Oubi and TPM OCI indexes.
+
 ### Docker / Self-Hosting
 
 Put the [Compose file](docker-compose.yml) and the [environment example](docs/examples/.env) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.

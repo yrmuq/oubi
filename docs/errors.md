@@ -126,6 +126,9 @@
 | `OUBI-CI-011` | The scan artifact does not match the selected main commit |
 | `OUBI-CI-012` | Canonical did not list an Ubuntu LTS release |
 | `OUBI-CI-013` | OCI repository or license does not match Oubi. |
+| `OUBI-CI-014` | The requested stable version or source SHA does not match the latest release tag. |
+| `OUBI-CI-015` | The published OCI index does not match the source tag and release notes. |
+| `OUBI-CI-016` | The stable release does not have exactly one verified SHA256SUMS asset. |
 | `OUBI-DOCKER-002` | Cryptomator has no signed {architecture} archive |
 | `OUBI-DOCKER-003` | Unexpected Cryptomator signing fingerprint |
 | `OUBI-DOCKER-004` | Cryptomator archive failed its SHA-256 check |
