@@ -123,9 +123,9 @@ jobs:
           merged=$(gh api --method PUT "$endpoint/pulls/$PR/merge" \
             -f sha="$HEAD_SHA" -f merge_method=merge --jq 'select(.merged) | .sha')
           [[ $merged =~ ^[a-f0-9]{40}$ ]]
-          gh workflow run sync-main.yml --repo "$GITHUB_REPOSITORY" --ref main
           tree=$(gh api "$endpoint/git/commits/$merged" --jq .tree.sha)
           [[ $(gh api "$endpoint/git/commits/$CANDIDATE" --jq .tree.sha) == "$tree" ]]
+          gh workflow run sync-main.yml --repo "$GITHUB_REPOSITORY" --ref main
           ref="refs/heads/$HEAD_REF"
           current=$(gh api "$endpoint/git/matching-refs/heads/$HEAD_REF" \
             | jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha')

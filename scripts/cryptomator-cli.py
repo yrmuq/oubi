@@ -44,7 +44,7 @@ def update(lock, current):
     tag = release["tag_name"]
     previous = tuple(map(int, VERSION.fullmatch(current["version"])[1].split(".")))
     available = tuple(map(int, VERSION.fullmatch(tag)[1].split(".")))
-    if available <= previous:
+    if available <= previous or available[0] != previous[0]:
         return
     urls = {asset["browser_download_url"] for asset in release["assets"]}
     checksums = {}

@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates fuse3 libdrm-amdgpu1 libelf1t64 libgomp1 libnuma1 \
-        python${PYTHON_VERSION}-venv systemd libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 tzdata \
+        python${PYTHON_VERSION}-venv systemd libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 tzdata udev \
     && rm -rf /var/lib/apt/lists/*
 
 # The shared codec is available to the CPU and GPU runtimes.

@@ -37,12 +37,14 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       labels: ${{ steps.plan.outputs.labels }}
       architectures: ${{ steps.plan.outputs.architectures }}
+      restored: ${{ steps.plan.outputs.restored }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ inputs.ref }}
+          token: ${{ inputs.channel == 'weekly' && secrets.release_token || github.token }}
           fetch-depth: 0
-          persist-credentials: false
+          persist-credentials: ${{ inputs.channel == 'weekly' }}
       - name: Determine source and version
         id: plan
         env:
@@ -77,6 +79,8 @@ jobs:
           architecture: ${{ matrix.architecture }}
           labels: ${{ needs.prepare.outputs.labels }}
           archives: ${{ runner.temp }}/oubi-candidates
+          oubi-ref: ${{ fromJSON(needs.prepare.outputs.restored || '{}')[format('oubi-{0}', matrix.architecture)] }}
+          tpm-ref: ${{ fromJSON(needs.prepare.outputs.restored || '{}')[format('tpm-{0}', matrix.architecture)] }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidates-${{ needs.prepare.outputs.source }}-${{ matrix.architecture }}

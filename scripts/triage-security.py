@@ -172,6 +172,18 @@ def verify(report, kind="minor"):
     rows = [row for row in report["findings"] if REPORT.fixable(row) and
             (NAME.fullmatch(row["name"]) or GO_MODULE.fullmatch(row["name"]))]
     verified = [row for row, version in os_fixes(rows) if correct_series(row, version, kind)]
+    toolchains = {}
+    for row in rows:
+        if row["type"] != "gobinary" or row["name"] != "stdlib":
+            continue
+        for fixed in versions(row):
+            release = re.fullmatch(r"(?:go|v)?(\d+\.\d+)\.\d+", fixed)
+            if release and correct_series(row, fixed, kind):
+                package = f"golang-{release[1]}-go"
+                probe = row | {"type": "ubuntu", "name": package, "fixed": fixed.removeprefix("go").removeprefix("v")}
+                toolchains[package_platform(probe)] = (probe, row)
+    for candidate, _ in os_fixes([probe for probe, _ in toolchains.values()]):
+        verified.append(toolchains[package_platform(candidate)][1])
     java, modules, wheels = {}, {}, {}
     for row in rows:
         ecosystem, name = row["type"], row["name"]

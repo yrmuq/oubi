@@ -2,7 +2,8 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 FROM runtime AS build
 
 WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates golang-go swtpm
+RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates golang-go swtpm
 COPY tpm/go.mod tpm/go.sum ./
 RUN go mod download
 COPY tpm/*.go tpm/check.sh ./
@@ -10,7 +11,8 @@ RUN sh check.sh \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/oubi-tpm . \
     && cp "$(go list -m -f '{{.Dir}}' github.com/google/go-tpm)/LICENSE" /out/LICENSE.go-tpm \
     && cp "$(go list -m -f '{{.Dir}}' golang.org/x/sys)/LICENSE" /out/LICENSE.x-sys \
-    && cp "$(go env GOROOT)/LICENSE" /out/LICENSE.go
+    && go_package=$(dpkg-query -S "$(readlink -f "$(command -v go)")") \
+    && cp "/usr/share/doc/${go_package%%:*}/copyright" /out/LICENSE.go
 
 FROM runtime
 ENV GOMAXPROCS=1

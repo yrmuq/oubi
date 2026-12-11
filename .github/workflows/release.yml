@@ -30,7 +30,11 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           if [[ $(git show -s --format=%s "$HEAD_SHA") != "Merge branch 'dev'" ]]; then exit 0; fi
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          error=$(mktemp)
+          if ! latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"$error"); then
+            if ! grep -Fq 'HTTP 404' "$error"; then cat "$error" >&2; exit 1; fi
+            latest=''
+          fi
           program=$(sh scripts/program-changes.sh "${latest:-$BEFORE}" "$HEAD_SHA")
           echo "program=$program" >> "$GITHUB_OUTPUT"
           if [[ $program == true ]]; then

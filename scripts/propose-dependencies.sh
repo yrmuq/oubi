@@ -20,16 +20,16 @@ has_fixes=false
 if jq -e '.findings | length > 0' "$fixes" >/dev/null; then
     has_fixes=true
     python3 scripts/apply-security-fixes.py "$fixes"
-    if jq -e '.findings | any(.type == "ubuntu")' "$fixes" >/dev/null; then
-        jq -S '[.findings[] | select(.type == "ubuntu") | [.advisory,.type,.name,.installed,.fixed]] | unique' \
+    if jq -e '.findings | any(.type == "ubuntu" or (.type == "gobinary" and .name == "stdlib"))' "$fixes" >/dev/null; then
+        jq -S '[.findings[] | select(.type == "ubuntu" or (.type == "gobinary" and .name == "stdlib")) | [.advisory,.type,.name,.installed,.fixed]] | unique' \
             "$fixes" | sha256sum | cut -d ' ' -f 1 > dependencies/os-refresh.txt
     fi
     mapfile -t modules < <(jq -r '.go | to_entries[] | "\(.key)@\(.value)"' "$fixes")
     if (( ${#modules[@]} )); then (cd tpm && go get "${modules[@]}"); fi
 fi
 if [[ $UPDATE_KIND == minor ]] || $has_fixes; then
-    jq -r '.python | to_entries[] | "\(.key)>=\(.value)"' "$fixes" > "$report_dir/patched.txt"
-    sh scripts/lock-cpu.sh "$report_dir/patched.txt"
+    python3 scripts/patch-constraints.py "$fixes" "$UPDATE_KIND" > "$report_dir/constraints.txt"
+    sh scripts/lock-cpu.sh "$report_dir/constraints.txt"
 fi
 if [[ $UPDATE_KIND == minor ]]; then python3 scripts/update-gpu-pins.py; fi
 if git diff --quiet -- dependencies tpm/go.mod tpm/go.sum .trivyignore.yaml; then exit 0; fi

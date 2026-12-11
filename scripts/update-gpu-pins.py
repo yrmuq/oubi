@@ -97,8 +97,8 @@ def rocm(current):
         # A direct URL fixes the ROCm series while the resolver checks every supported extra.
         requirement = f"rocm[libraries,{extras}] @ {url}#sha256={sha}"
         try:
-            wheels = resolve(AMD_INDEX, [f"torch[{extras}]>={current['torch']}",
-                                         f"torchvision[{extras}]>={current['torchvision']}", requirement], channel)
+            wheels = resolve(AMD_INDEX, [f"torch[{extras}]>={current['torch']},<{int(current['torch'].split('.')[0]) + 1}",
+                                         f"torchvision[{extras}]>={current['torchvision']},<{int(current['torchvision'].split('.')[0]) + 1}", requirement], channel)
         except (ValueError, subprocess.CalledProcessError) as error:
             print(f"ROCm {tag} did not resolve for all supported devices: {getattr(error, 'stderr', '') or error}",
                   file=sys.stderr)
@@ -112,7 +112,8 @@ def main():
     for channel, current in GPU_WHEELS["nvidia"].items():
         try:
             updated["nvidia"][channel] = resolve(f"https://download.pytorch.org/whl/{channel}",
-                                                [f"{name}>={version}" for name, version in current.items()], channel)
+                                                [f"{name}>={version},<{int(version.split('.')[0]) + 1}"
+                                                 for name, version in current.items()], channel)
         except (ValueError, subprocess.CalledProcessError) as error:
             print(f"{channel} did not resolve: {getattr(error, 'stderr', '') or error}", file=sys.stderr)
             updated["nvidia"][channel] = current

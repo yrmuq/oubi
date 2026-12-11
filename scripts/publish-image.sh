@@ -30,7 +30,7 @@ weekly_record() {
 }
 
 prepare() {
-    local base version source architecture='["amd64"]' latest record tags
+    local base version source architecture='["amd64"]' latest record tags platform variant prefix ref digest restored='{}'
     local -a allocated=()
     base=$(git rev-parse HEAD)
     version=$(cat VERSION)
@@ -42,9 +42,11 @@ prepare() {
             [[ $(branch_head dev) == "$base" ]] || return 0
             ;;
         feature)
-            [[ $GITHUB_REF == refs/heads/main && $(branch_head main) == "$base" ]]
+            [[ $GITHUB_REF == refs/heads/main ]]
             version=$(sh scripts/bump-version.sh feature VERSION)
             make_version_commit "$version"
+            ref=$(branch_head main)
+            [[ $ref == "$base" || $ref == "$(git rev-parse HEAD)" ]]
             ;;
         weekly)
             record=$(weekly_record)
@@ -52,11 +54,14 @@ prepare() {
             if git show-ref --verify --quiet "refs/tags/ci/weekly-published/$CUTOFF"; then
                 return 0
             fi
+            latest=$(gh api "repos/$repository/releases/latest" --jq '.tag_name')
             if git show-ref --verify --quiet "refs/tags/$record"; then
                 [[ $(git rev-parse "$record^{commit}") == "$base" ]]
                 version=$(git for-each-ref --format='%(contents:subject)' "refs/tags/$record")
+                if [[ $latest != "v$version" ]]; then
+                    git merge-base --is-ancestor "$latest^" "$base" || return 0
+                fi
             else
-                latest=$(gh api "repos/$repository/releases/latest" --jq '.tag_name')
                 git merge-base --is-ancestor "$latest^" "$base" || return 0
                 [[ $(sh scripts/program-changes.sh "$latest" "$base") == true ]] || return 0
                 tags=$(gh api --paginate "/users/${repository%/*}/packages/container/${repository#*/}/versions" --jq '.[].metadata.container.tags[]')
@@ -64,13 +69,28 @@ prepare() {
                 version=$(sh scripts/bump-version.sh weekly VERSION "${allocated[@]}")
             fi
             make_version_commit "$version"
+            SOURCE_SHA=$(git rev-parse HEAD) RELEASE_VERSION=$version reserve_weekly
             ;;
         *) echo "OUBI-CI-005: Unknown publication channel $channel" >&2; return 1 ;;
     esac
     source=$(git rev-parse HEAD)
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    for platform in $(jq -r '.[]' <<<"$architecture"); do
+        for variant in oubi tpm; do
+            prefix=''
+            if [[ $variant == tpm ]]; then prefix=tpm-; fi
+            ref="$image:${prefix}sha-$source"
+            if [[ $channel != dev ]]; then ref+="-$platform"; fi
+            if digest=$(existing_digest "$ref"); then
+                restored=$(jq -c --arg key "$variant-$platform" --arg ref "$image@$digest" '.[$key] = $ref' <<<"$restored")
+            elif [[ $? != 1 ]]; then
+                return 1
+            fi
+        done
+    done
     {
         printf 'version=%s\nsource=%s\narchitectures=%s\n' "$version" "$source" "$architecture"
+        printf 'restored=%s\n' "$restored"
         printf 'labels<<EOF\n'
         printf 'org.opencontainers.image.source=https://github.com/%s\n' "$repository"
         printf 'org.opencontainers.image.revision=%s\n' "$source"
@@ -104,21 +124,39 @@ wait_public() {
 
 immutable_image() {
     local archive=$1 target=$2 expected=$3
-    local output existing status
-    output=$(docker buildx imagetools inspect "$target" 2>&1) && status=0 || status=$?
-    if ((status == 0)); then
-        existing=$(awk '$1 == "Digest:" {print $2; exit}' <<<"$output")
-        if [[ $existing != "$expected" ]]; then
-            printf 'OUBI-CI-007: Image tag %s already points to a different digest\n' "$target" >&2
-            return 1
-        fi
-    elif grep -Eiq 'manifest unknown|name unknown|not found' <<<"$output"; then
+    if ! check_immutable_alias "$target" "$expected"; then
+        return 1
+    fi
+    if [[ -z $EXISTING_DIGEST ]]; then
         skopeo copy --preserve-digests "oci-archive:$archive" "docker://$target"
-    else
-        printf '%s\n' "$output" >&2
-        return "$status"
     fi
     wait_public "$target" "$expected"
+}
+
+existing_digest() {
+    local result digest
+    if result=$(docker buildx imagetools inspect "$1" 2>&1); then
+        digest=$(awk '$1 == "Digest:" {print $2; exit}' <<<"$result")
+        if [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            printf '%s\n' "$digest"
+            return 0
+        fi
+    elif grep -Eiq 'manifest unknown|name unknown|not found' <<<"$result"; then
+        return 1
+    fi
+    printf '%s\n' "$result" >&2
+    return 2
+}
+
+check_immutable_alias() {
+    if EXISTING_DIGEST=$(existing_digest "$1"); then
+        if [[ $EXISTING_DIGEST != "$2" ]]; then
+            printf 'OUBI-CI-007: Image tag %s already points to a different digest\n' "$1" >&2
+            return 1
+        fi
+    elif [[ $? != 1 ]]; then
+        return 1
+    fi
 }
 
 promote() {
@@ -223,6 +261,7 @@ publish() {
                 jq -e --arg digest "${item#*@}" 'any(.manifests[]; .digest == $digest)' <<<"$raw" >/dev/null
             done
             digest=$(read_digest "$target")
+            check_immutable_alias "$image:$prefix$RELEASE_VERSION" "$digest"
             promote "$image:$prefix$RELEASE_VERSION" "$digest"
         fi
         if [[ $variant == oubi ]]; then oubi_digest=$digest; else tpm_digest=$digest; fi
