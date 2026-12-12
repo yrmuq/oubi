@@ -2,7 +2,7 @@ module github.com/yrmuq/oubi/tpm
 
 go 1.25.0
 
-toolchain go1.26.10
+toolchain go1.27.5
 
 require github.com/google/go-tpm v0.9.8
 
