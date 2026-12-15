@@ -3,7 +3,6 @@
 - Reserve a distinct directory for each series, keep the most restrictive page rating and never overwrite existing pages.
 - Preserve moved sidecars in the source workspace when TXT export is off so a move to external storage cannot expose private tags.
 - Verify file contents when resuming vault removals because timestamps and sizes can survive replacement and inode numbers change on remount.
-
 - Keep the container source mount at `/images` unless the same change migrates existing `tags.csv` and `sorted.txt` paths, which store absolute container paths.
 - `Sort` and `Sort plan` must work from an existing `tags.csv` even when the PixAI model has not finished downloading.
 - Show source folders immediately while scan and sort status counts are computed in the background, so a large image collection does not delay the folder list.

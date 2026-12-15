@@ -40,7 +40,7 @@
 | Input | Action |
 | :--- | :--- |
 | Folder tile | Click to select a source folder. Double-click or press Right Arrow to open it and see its subfolders and images. Hover over the folder badges to see the tagging and sorting counts. A green badge marks a tagged image and a white badge marks an untagged image. Use the up arrow to return to the parent folder. |
-| Square selection button | Select all visible folders or select the current folder when it has no subfolders. |
+| Square selection button | Select the current folder, including its own files and all visible subfolders. Click again to clear the selection. |
 | Tile size and order | Resize tiles with the slider. Folders always come first, with untagged images first among the files by default. The order button switches between this order and name order. Both modes compare names by symbols, numbers, then letters. |
 | Image tile | Click to open the image in the preview. Press and hold, right-click, or press Shift+F10 on a focused tile to open its delete action. Confirm the file name before deleting. |
 | Trash icon on the preview | Confirm permanent removal of the current image and add it to the deletion queue. |
@@ -108,6 +108,10 @@ docker compose up -d
 ```
 
 Open `http://YOUR_SERVER:8080`, choose source folders, and use `Identify`, `Sort plan`, or `Sort`. To use a different host port, edit the left side of `8080:8080` under `ports` in the Compose file. For example, `8095:8080` opens Oubi on port `8095`. The application downloads model weights into `/cache` on startup. If the selected model requires Hugging Face authentication, set `HF_TOKEN` in your local `.env`.
+
+The web interface has no built-in login. Keep it on a trusted network and use authenticated HTTPS for remote access.
+
+When updating from an older release, finish active jobs, empty the deletion queue and close the vault first. Keep a backup of your data and vault. On the first Identify run Oubi keeps the last CSV row for each path. Run duplicate search again to rebuild vault comparisons using content hashes. Existing GPU environments and model files remain in their volumes. If the new image requires a different Python or GPU build, use Install for the selected device. Allow one online startup to record the complete model revision for offline use.
 
 Oubi writes tag sidecars, skips completed images, copies sorted images, and uses the `q` NSFW cutoff by default. Add a tagging or sorting override under `environment` in the Compose file only when you want to change that behavior.
 
@@ -179,7 +183,7 @@ docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml pull
 docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml up -d
 ```
 
-The standard Oubi image includes Cryptomator CLI and `fuse3`. The override mounts encrypted files at `/crypt` and enables FUSE access. It grants `SYS_ADMIN` and selects `apparmor:unconfined` for FUSE mounting. When Oubi finds `/crypt/vault.cryptomator` at startup, it shows a lock in the folder controls. Click it and enter the password to switch to vault folders in the current browser session. On the first unlock, Oubi builds `.oubi/index.sqlite3` in the vault and shows progress in the terminal. Later unlocks reuse that index for browsing, counts, search, and suggestions. Tagging, sorting, and deletion in Oubi update the affected entries. The recount control rebuilds the index from the files and tag metadata. Click the lock again after any active job finishes or stops to return to the ordinary source folders. Serve the web interface over authenticated HTTPS when accessing it remotely.
+The standard Oubi image includes Cryptomator CLI and `fuse3`. The override mounts encrypted files at `/crypt` and enables FUSE access. It grants `SYS_ADMIN` and selects `apparmor:unconfined` for FUSE mounting. When Oubi finds `/crypt/vault.cryptomator` at startup, it shows a lock in the folder controls. Click it and enter the password to switch to vault folders in the current browser session. On the first unlock, Oubi builds `.oubi/index.sqlite3` in the vault and shows progress in the terminal. Later unlocks reuse that index for browsing, counts, search, and suggestions. Tagging, sorting, and deletion in Oubi update the affected entries. The recount control rebuilds the index from the files and tag metadata. Click the lock again after any active job finishes or stops to return to the ordinary source folders.
 
 Set `OUBI_CRYPT_FOLDER` in `.env` when using the Cryptomator override, for example `OUBI_CRYPT_FOLDER="Photos/Archive/To review"`. If you use a custom Compose file, pass `OUBI_CRYPT_FOLDER` in the Oubi service's `environment`. Recreate the container to apply the value. Oubi opens the path inside the vault after unlocking or reloading an unlocked vault. A leading slash also starts at the vault root. An empty value starts at the root. If the folder is unavailable, Oubi starts at the root and shows a notice. Use the up arrow to open parent folders.
 
