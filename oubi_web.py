@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Страница oubi: при старте только скачивает модель, разметку и раскладку запускают кнопки."""
 import csv
+from functools import lru_cache
 import json
 import os
 import re
@@ -23,10 +24,10 @@ from uuid import uuid4
 
 from oubi_cryptomator import COOKIE_NAME, Vault, VaultError
 from oubi_files import (IMAGE_EXTS, JPEG_XL_SUFFIX, WORKSPACE_METADATA_DIR, ImageChangedError, delete_source_images,
-                        direct_image_files, file_revision, image_files, image_revision, indexed_image_path,
+                        atomic_text, content_revision, direct_image_files, image_files, image_revision, indexed_image_path,
                         is_workspace_metadata, sidecar_path, source_image_path)
 from oubi_duplicates import DATABASE_NAME, DuplicateError, DuplicateStore, duplicate_file, scan_duplicates
-from oubi_index import CHANGE_EVENT, DIRTY_NAME, INDEX_NAME, VaultIndex, folder_sidecars, image_metadata, read_metadata, relative_path
+from oubi_index import TAG_COLUMNS, CHANGE_EVENT, DIRTY_NAME, INDEX_NAME, VaultIndex, folder_sidecars, image_metadata, read_metadata, relative_path
 from oubi_migration import MigrationError, migrate, migration_folder, migration_options
 from oubi_gpu import GPU_BUSY_STATES, GpuError
 from oubi_nvidia import NvidiaRuntime
@@ -117,16 +118,15 @@ def page_bytes(items, theme="auto", genres=None, layout=None, lang="en", catalog
     language_choice = language_choice if language_choice in LANG_CHOICES else "auto"
     lang_payload = json.dumps(catalogs or {}, ensure_ascii=False).replace("<", "\\u003c")
     html = PAGE_PATH.read_text(encoding="utf-8")
-    html = html.replace("__OUBI_VAULT_HIDDEN__", "" if vault_enabled else " hidden", 1)
-    html = html.replace("__OUBI_VAULT_SCOPE__", json.dumps(vault_scope), 1)
-    html = html.replace("FOLDERS_JSON", payload, 1).replace("__OUBI_THEME__", chosen, 1)
-    html = html.replace("__OUBI_GENRES__", genre_payload, 1)
-    html = html.replace("__OUBI_MAX_GENRES__", str(MAX_GENRES), 1)
-    html = html.replace("__OUBI_LAYOUT__", layout_payload, 1)
-    html = html.replace("__OUBI_LANG__", lang_code)
-    html = html.replace("__OUBI_LANGUAGE_CHOICE__", language_choice, 1)
-    html = html.replace("__OUBI_LANGS__", lang_payload, 1)
-    return html.replace("__OUBI_VAULT_FOLDER__", json.dumps(vault_folder).replace("<", "\\u003c"), 1).encode()
+    values = {
+        "__OUBI_VAULT_HIDDEN__": "" if vault_enabled else " hidden",
+        "__OUBI_VAULT_SCOPE__": json.dumps(vault_scope),
+        "FOLDERS_JSON": payload, "__OUBI_THEME__": chosen, "__OUBI_GENRES__": genre_payload,
+        "__OUBI_MAX_GENRES__": str(MAX_GENRES), "__OUBI_LAYOUT__": layout_payload,
+        "__OUBI_LANG__": lang_code, "__OUBI_LANGUAGE_CHOICE__": language_choice,
+        "__OUBI_LANGS__": lang_payload, "__OUBI_VAULT_FOLDER__": json.dumps(vault_folder).replace("<", "\\u003c"),
+    }
+    return re.sub("|".join(values), lambda match: values[match[0]], html).encode()
 
 
 def parse_catalog(text):
@@ -170,6 +170,7 @@ def placeholder_fields(template):
     return tuple(sorted(fields)), tuple(numbered)
 
 
+@lru_cache(maxsize=4)
 def load_catalogs(root=None):
     base = (Path(root) if root else HERE / "languages").resolve()
     catalogs = {}
@@ -240,7 +241,8 @@ def write_lang(value, path=None):
         return False
     file = Path(LANG_PATH if path is None else path)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(value, encoding="utf-8")
+    with atomic_text(file) as stream:
+        stream.write(value)
     return True
 
 
@@ -306,7 +308,8 @@ def write_genres(values, path=GENRES_PATH):
         cleaned.pop()
     file = Path(path)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("\n".join(cleaned) + ("\n" if cleaned else ""), encoding="utf-8")
+    with atomic_text(file) as stream:
+        stream.write("\n".join(cleaned) + ("\n" if cleaned else ""))
     return True
 
 
@@ -323,7 +326,8 @@ def write_theme(value, path=THEME_PATH):
         return False
     file = Path(path)
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(value, encoding="utf-8")
+    with atomic_text(file) as stream:
+        stream.write(value)
     return True
 
 
@@ -438,153 +442,49 @@ def images_with_tag(tag, path=CSV_PATH, root=IMAGES):
     return images_with_tags([tag], path, root)
 
 
+def selected_tags(folders, path, root, exclude):
+    base = Path(root).resolve()
+    sources = [resolve_source_folder(base, folder, exclude)[0] for folder in folders]
+    rows = {}
+    if Path(path).is_file():
+        csv.field_size_limit(10**9)
+        with Path(path).open(encoding="utf-8-sig", errors="replace", newline="") as handle:
+            for row in csv.DictReader(handle):
+                name = relative_path(row.get("file"), base)
+                if name:
+                    rows[name] = row
+    seen = set()
+    for folder in sources:
+        for image in image_files(folder, exclude):
+            if image.is_symlink():
+                continue
+            name = image.relative_to(base).as_posix()
+            if name in seen:
+                continue
+            seen.add(name)
+            row = rows.get(name, {})
+            tags = [tag.strip() for key in TAG_COLUMNS for tag in (row.get(key) or "").split(",")]
+            sidecar = sidecar_path(image)
+            if not sidecar.parent.is_symlink() and not sidecar.is_symlink() and sidecar.is_file():
+                tags.extend(sidecar.read_text(encoding="utf-8", errors="replace").split(","))
+            yield name, [tag.strip() for tag in tags if tag.strip()]
+
+
 def images_with_tags(tags, path=CSV_PATH, root=IMAGES, *, exclude=None, folders=None):
-    required = []
-    seen_needles = set()
-    for tag in tags or []:
-        folded = str(tag or "").strip().casefold()
-        if not folded or folded in seen_needles:
-            continue
-        seen_needles.add(folded)
-        required.append(folded)
+    required = {tag.strip().casefold() for tag in tags or [] if tag.strip()}
     if not required:
         return []
-    needed = set(required)
-    base = Path(root).resolve()
-    sources = [base] if folders is None else [resolve_under(base, folder) for folder in folders]
-    sources = [folder for folder in sources if folder.is_dir() and not in_output(folder, exclude)]
-    if not sources:
-        return []
-    found = []
-    seen = set()
-    file = Path(path)
-    columns = ("rating", "character", "copyright", "style", "general", "meta")
-    if file.is_file():
-        import csv
-        csv.field_size_limit(10**9)
-        try:
-            handle = file.open(encoding="utf-8", errors="replace")
-        except OSError:
-            return []
-        try:
-            for row in csv.DictReader(handle):
-                tags = []
-                for key in columns:
-                    tags.extend(part.strip() for part in (row.get(key) or "").split(",") if part.strip())
-                if not needed <= {item.casefold() for item in tags}:
-                    continue
-                raw = (row.get("file") or "").strip()
-                if not raw:
-                    continue
-                image = indexed_image_path(raw, base)
-                try:
-                    resolved = image.resolve()
-                    rel = resolved.relative_to(base).as_posix()
-                except (OSError, ValueError):
-                    continue
-                if (rel in seen or is_workspace_metadata(rel) or not any(resolved.is_relative_to(folder) for folder in sources)
-                        or not image.is_file() or in_output(image, exclude)):
-                    continue
-                seen.add(rel)
-                found.append(rel)
-        except (OSError, csv.Error):
-            return found
-        finally:
-            handle.close()
-        return found
-    for source in sources:
-        for image in image_files(source, exclude):
-            resolved = image.resolve()
-            if not resolved.is_relative_to(base):
-                continue
-            rel = resolved.relative_to(base).as_posix()
-            txt = sidecar_path(image)
-            if rel in seen or not txt.is_file():
-                continue
-            parts = {part.strip().casefold() for part in txt.read_text(encoding="utf-8", errors="replace").split(",")}
-            if needed <= parts:
-                found.append(rel)
-                seen.add(rel)
-    return found
+    sources = [""] if folders is None else folders
+    return sorted(name for name, labels in selected_tags(sources, path, root, exclude)
+                  if required <= {tag.casefold() for tag in labels})
 
 
 def tags_in_folders(rels, path=CSV_PATH, root=IMAGES, *, exclude=None):
-    base = Path(root).resolve()
-    folder_rels = []
-    for rel in rels or []:
-        folder = resolve_under(base, rel)
-        if not folder.is_dir() or in_output(folder, exclude):
-            raise ValueError(rel)
-        folder_rels.append("" if folder == base else folder.relative_to(base).as_posix())
-    file = Path(path)
-    stamp = (file.stat().st_mtime_ns, file.stat().st_size) if file.is_file() else (0, 0)
-    key = (str(file), stamp, tuple(sorted(folder_rels)), str(base))
-    cached = getattr(tags_in_folders, "cache", None)
-    if not exclude and cached and cached["key"] == key:
-        return cached["tags"]
-    seen = set()
-    found = []
-
-    def add(raw):
-        token = str(raw or "").strip()
-        folded = token.casefold()
-        if not token or folded in seen:
-            return
-        seen.add(folded)
-        found.append(token)
-
-    def listed(rel):
-        rel = rel.strip("/")
-        for folder in folder_rels:
-            if folder == "" or rel == folder or rel.startswith(folder + "/"):
-                return True
-        return False
-
-    def relative_file(raw):
-        return relative_path(str(raw or "").strip().replace("\\", "/"), base) or ""
-
-    columns = ("rating", "character", "copyright", "style", "general", "meta")
-    if file.is_file():
-        import csv
-        csv.field_size_limit(10**9)
-        try:
-            handle = file.open(encoding="utf-8", errors="replace")
-        except OSError:
-            handle = None
-        if handle is not None:
-            try:
-                for row in csv.DictReader(handle):
-                    rel = relative_file(row.get("file"))
-                    if is_workspace_metadata(rel) or not listed(rel) or in_output(base / rel, exclude):
-                        continue
-                    for column in columns:
-                        for part in (row.get(column) or "").split(","):
-                            add(part)
-            except (OSError, csv.Error):
-                pass
-            finally:
-                handle.close()
-    else:
-        for rel in folder_rels:
-            folder = base if rel == "" else base / rel
-            try:
-                images = images_under(folder, exclude)
-            except OSError:
-                images = []
-            for image in images:
-                txt = sidecar_path(image)
-                if not txt.is_file():
-                    continue
-                try:
-                    raw = txt.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                for part in raw.split(","):
-                    add(part)
-    found.sort(key=str.casefold)
-    if not exclude:
-        tags_in_folders.cache = {"key": key, "tags": found}
-    return found
+    labels = {}
+    for _, tags in selected_tags(rels or [], path, root, exclude):
+        for tag in tags:
+            labels.setdefault(tag.casefold(), tag)
+    return sorted(labels.values(), key=str.casefold)
 
 
 def mark(done, total):
@@ -597,7 +497,7 @@ def mark(done, total):
 
 def resolve_under(root, rel):
     base = Path(root).resolve()
-    rel = (rel or "").strip().lstrip("/")
+    rel = (rel or "").lstrip("/")
     path = base if rel in ("", ".") else (base / rel).resolve()
     if path != base and base not in path.parents:
         raise ValueError(rel)
@@ -1005,7 +905,7 @@ def character_index(path=CSV_PATH, root=IMAGES, *, cache=None, encrypted=False):
             name = row.get("file") or ""
             if not name.strip():
                 continue
-            character = row.get("character") or ""
+            character = (row.get("character") or "", ", ".join(row[k] for k in TAG_COLUMNS if row.get(k))[:4000])
             if base is not None:
                 # The vault tagger indexes paths without file symlinks.
                 rows[os.path.normpath(indexed_image_path(name, base))] = character
@@ -1024,7 +924,7 @@ def character_index(path=CSV_PATH, root=IMAGES, *, cache=None, encrypted=False):
 def image_characters(image, root, csv, *, encrypted, cache):
     names = character_index(csv, root, cache=cache, encrypted=encrypted)
     keys = (str(image),) if encrypted else path_keys(image, root)
-    return next((names[key] for key in keys if names.get(key)), "")
+    return next((names[key][0] for key in keys if key in names), "")
 
 
 def read_info(rel, *, root=IMAGES, csv=CSV_PATH, encrypted=False, cache=None):
@@ -1034,7 +934,10 @@ def read_info(rel, *, root=IMAGES, csv=CSV_PATH, encrypted=False, cache=None):
     txt = sidecar_path(image)
     if txt.is_file() and (base in txt.resolve().parents or txt.resolve() == base):
         text = txt.read_text(encoding="utf-8", errors="replace")[:4000]
-    characters = image_characters(image, root, csv, cache=cache, encrypted=encrypted)
+    index = character_index(csv, root, cache=cache, encrypted=encrypted)
+    characters, details = index.get(str(image), ("", ""))
+    if not text:
+        text = details
     return {"text": text, "character": first_character(characters)}
 
 
@@ -1144,8 +1047,9 @@ def sort_command(plan=False, folders=None, *, workspace=None, output=None):
         "--nsfw-from",
         os.environ.get("OUBI_NSFW_FROM", "q"),
     ]
+    command.extend(["--source-root", workspace.images])
     if workspace.excluded:
-        command.extend(["--exclude", workspace.excluded, "--source-root", workspace.images])
+        command.extend(["--exclude", workspace.excluded])
     if os.path.isfile(workspace.genders):
         command.extend(["--genders", workspace.genders])
     if folders:
@@ -1163,25 +1067,6 @@ def sort_command(plan=False, folders=None, *, workspace=None, output=None):
     if genres:
         command.extend(["--genres", ",".join(genres)])
     return command
-
-
-class LineTee:
-    def __init__(self, app, underlying):
-        self.app = app
-        self.underlying = underlying
-        self.pending = ""
-
-    def write(self, text):
-        self.underlying.write(text)
-        self.underlying.flush()
-        self.pending += text
-        while "\n" in self.pending:
-            line, self.pending = self.pending.split("\n", 1)
-            self.app.note(line, echo=False)
-        return len(text)
-
-    def flush(self):
-        self.underlying.flush()
 
 
 # ===== STATE =====
@@ -1211,6 +1096,7 @@ class App:
         self.migration_worker = None
         self.job_result = None
         self.schedule_scope = None
+        self.schedule_generation = 0
         self.cancel_requested = False
         self.job_mode = None
         self.job_id = ""
@@ -1252,7 +1138,7 @@ class App:
         self.lines.append(line)
         del self.lines[:-300]
 
-    def note(self, line, echo=True):
+    def note(self, line, echo=True, *, download=False):
         text = line.strip()
         if not text:
             return
@@ -1288,7 +1174,7 @@ class App:
                     self.tag_scan = {"stage": stage, "done": done, "total": total, "started": started}
                 return
             self._append_line(text)
-            parsed = parse_progress(text)
+            parsed = {} if download and self.phase != "download" else parse_progress(text)
             if "percent" in parsed:
                 self.percent = parsed["percent"]
             if "detail" in parsed:
@@ -1568,8 +1454,9 @@ class App:
         workspace = self.paths
         root = Path(workspace.images).resolve()
         excluded = Path(workspace.excluded).resolve() if workspace.excluded else None
-        info = source_image_path(root, relative, excluded).lstat()
-        return file_revision(info), (info.st_size, info.st_mtime_ns)
+        path = source_image_path(root, relative, excluded)
+        revision = image_revision(path)
+        return revision, content_revision(path, revision) if workspace.data else revision
 
     def queue_image_deletion(self, relative, revision, language):
         relative = Path(relative).as_posix()
@@ -1949,6 +1836,7 @@ class App:
                 "job_running": self.job_running,
                 "job_mode": self.job_mode,
                 "job_id": self.job_id,
+                "schedule_generation": self.schedule_generation,
                 "phase": self.phase,
                 **self._job_progress(),
                 "preview_file": "",
@@ -2064,22 +1952,20 @@ class App:
         model = os.environ.get("OUBI_MODEL", DEFAULT_MODEL)
         try:
             if os.path.isdir(model):
-                self.note(text(56))
+                self.note(text(56), download=True)
             else:
                 from tag_folder import download_model
 
-                previous = sys.stdout
-                sys.stdout = LineTee(self, previous)
-                try:
-                    download_model(model)
-                finally:
-                    sys.stdout = previous
+                def progress(message, **kwargs):
+                    self.note(message, download=True)
+                download_model(model, emit=progress)
             with self.lock:
                 self.model_state = "ready"
-                self.step = text(23)
-                self.percent = 100
+                if self.phase == "download":
+                    self.step = text(23)
+                    self.percent = 100
         except Exception as error:
-            self.note(error_text(24, error=error))
+            self.note(error_text(24, error=error), download=True)
             with self.lock:
                 self.model_state = "error"
 
@@ -2190,6 +2076,8 @@ class App:
                     for line in proc.stdout:
                         self.note(line)
                 code = proc.wait()
+                if code == 128 + signal.SIGTERM and self.cancel_requested:
+                    code = -signal.SIGTERM
                 with self.lock:
                     self.proc = None
                 if code != 0:
@@ -2300,6 +2188,8 @@ def release_schedule(app, rule):
         if rule["source"] == "images" and rule["action"] != "duplicates":
             app.folder_cache = None
             app.character_cache.clear()
+        if rule["source"] == "images":
+            app.schedule_generation += 1
         app.schedule_scope = None
 
 
@@ -2727,6 +2617,10 @@ class Handler(BaseHTTPRequestHandler):
                 if excluded:
                     data["items"] = [item for item in data["items"] if not in_output(Path(root) / item["path"], excluded)]
                 return 200, data
+            if path == "/api/revision":
+                image = source_image_path(Path(workspace.images).resolve(), rel,
+                                          Path(workspace.excluded) if workspace.excluded else None)
+                return 200, {"revision": image_revision(image)}
             if path == "/api/tags":
                 file = resolve_under(workspace.images, rel)
                 if in_output(file, workspace.excluded):
@@ -2746,7 +2640,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(rel)
                 if "revision" in query and image_revision(file) != query["revision"][0]:
                     return self._error_response(409, 284, path=rel)
-                return 200, file.read_bytes(), content_type(file)
+                contents = file.read_bytes()
+                if "revision" in query and image_revision(file) != query["revision"][0]:
+                    return self._error_response(409, 284, path=rel)
+                return 200, contents, content_type(file)
         except (FileNotFoundError, NotADirectoryError, ValueError):
             return self._error_response(404, 87 if path in {"/api/tags", "/api/file"} else 86)
         except OSError as error:
@@ -2801,7 +2698,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, read_layout())
             return
         if parsed.path == "/api/genres":
-            if not write_genres(payload.get("genres")):
+            try:
+                saved = write_genres(payload.get("genres"))
+            except (OSError, ValueError):
+                self._error(500, 431)
+                return
+            if not saved:
                 self._error(400, 93)
                 return
             self._send(200, {"genres": read_genres()})
@@ -2987,12 +2889,14 @@ def main():
             if workspace is not None and (worker := workspace.migration_worker) is not None and worker.is_alive():
                 workspace.stop()
                 worker.join()
-        with app.vault.lock:
-            if opened := app.vault.app:
-                opened.stop()
-                deadline = time.monotonic() + 5
-                while opened.status()["job_running"] and time.monotonic() < deadline:
+        for workspace in (app, opened):
+            if workspace is not None:
+                workspace.stop()
+                while workspace.status()["job_running"]:
                     time.sleep(0.05)
+        if app.duplicate_store is not None:
+            app.duplicate_store.db.close()
+        with app.vault.lock:
             try:
                 app.vault.close()
             except VaultError as error:

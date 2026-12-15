@@ -114,6 +114,13 @@
 | `407` | Could not start migration. |
 | `408` | Refresh the page to migrate images across all years. |
 | `411` | Could not read the image file: {error} |
+| `425` | The tag index contains an incomplete row or has no file column. |
+| `426` | File changed during sorting: {path} |
+| `428` | Cannot save the offline model manifest. |
+| `430` | Images that could not be tagged: {count} |
+| `431` | Could not save genres. Retry before sorting. |
+| `432` | Cannot verify the preview file revision. |
+| `433` | Could not load folder contents. Refresh the folder. |
 | `OUBI-CI-001` | OUBI_RELEASE_TOKEN is required to publish stable tags. |
 | `OUBI-CI-002` | GitHub ref activity does not prove the main tip at the cutoff |
 | `OUBI-CI-003` | Expected a Friday cutoff date in YYYY-MM-DD format |

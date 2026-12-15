@@ -1,11 +1,12 @@
 """Paths shared by the tagger, sorter, and web viewer."""
 
 import csv
+import hashlib
 import os
 import stat
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, NamedTemporaryFile
 from uuid import uuid4
 
 JPEG_XL_SUFFIX = ".jxl"
@@ -13,6 +14,33 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", JPEG_XL_SUFFIX}
 VAULT_MOUNT = Path("/mnt/oubi-crypt/mount")
 VAULT_METADATA_ROOT = Path("/run/oubi-crypt/mount")
 WORKSPACE_METADATA_DIR = ".oubi"
+
+
+@contextmanager
+def atomic_text(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError(path)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            if path.exists():
+                temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def content_revision(path, expected):
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if image_revision(path) != expected:
+        raise ValueError(path)
+    return digest
 
 
 def indexed_image_path(value, root):
@@ -67,10 +95,10 @@ def image_files(folder, exclude=None, *, cancelled=None, visit=None, onerror=Non
         if excluded and parent.resolve().is_relative_to(excluded):
             subdirs.clear()
             continue
-        subdirs[:] = [name for name in subdirs if name not in {"tags", WORKSPACE_METADATA_DIR}
+        subdirs[:] = [name for name in subdirs if name != "tags" and not name.startswith(".")
                       and not (excluded and (parent / name).resolve() == excluded)]
         if visit is not None:
-            subdirs[:] = [name for name in subdirs if not name.startswith(".") and not (parent / name).is_symlink()]
+            subdirs[:] = [name for name in subdirs if not (parent / name).is_symlink()]
             visit(parent)
         for name in names:
             if cancelled and cancelled():
@@ -227,7 +255,9 @@ def delete_source_images(root, files, *, index, sorted_list, excluded=None, befo
             changes.append((tags, None))
 
     with ExitStack() as cleanup:
-        for path, table in ((Path(index), True), (Path(sorted_list), False)):
+        for path, table in ((Path(index), True), (Path(sorted_list) if sorted_list else None, False)):
+            if path is None:
+                continue
             updated = _updated_index(path, root, images, table=table, cleanup=cleanup)
             if updated is not None:
                 changes.append((path, updated))

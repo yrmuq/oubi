@@ -182,6 +182,9 @@ class Vault:
             raise
         if app is not None:
             app.close_catalog()
+            if app.duplicate_store is not None:
+                app.duplicate_store.db.close()
+                app.duplicate_store = None
             if reviews:
                 self.review_backlogs[self.review_identity] = reviews
         self.review_identity = None

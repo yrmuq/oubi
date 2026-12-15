@@ -1,6 +1,4 @@
-FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS python-base
-ARG PYTHON_VERSION=3.14
-FROM python-base AS cryptomator
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS cryptomator
 ARG TARGETARCH
 
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
@@ -10,8 +8,9 @@ RUN python3 /tmp/cryptomator-cli.py download /tmp/cryptomator.json /tmp/cryptoma
     && unzip -q /tmp/cryptomator-cli.zip -d /opt \
     && python3 /tmp/cryptomator-runtime.py install /tmp/cryptomator-runtime.json /opt/cryptomator-cli
 
-FROM python-base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ARG TARGETARCH
+ARG PYTHON_VERSION=3.14
 ENV PATH="/opt/oubi-python/bin:$PATH"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -24,6 +23,7 @@ RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.
     && apt-get upgrade -y --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates fuse3 libdrm-amdgpu1 libelf1t64 libgomp1 libnuma1 \
         python${PYTHON_VERSION}-venv systemd libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 tzdata udev \
+    && rm -f /usr/bin/pebble \
     && rm -rf /var/lib/apt/lists/*
 
 # The shared codec is available to the CPU and GPU runtimes.

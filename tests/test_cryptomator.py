@@ -419,6 +419,7 @@ class VaultWorkspaceTests(unittest.TestCase):
         tags.write_text("moon")
         Path(workspace.sorted_list).write_text(f"{tagged}\n")
         app = App(workspace)
+        self.addCleanup(app.close_catalog)
         self.addCleanup(app.stop_folder_count)
 
         def finish_scan():
@@ -628,6 +629,7 @@ with open(sys.argv[2], 'w') as out:
         tags.parent.mkdir()
         tags.write_text("rating:g, person")
         app = App(workspace)
+        self.addCleanup(app.close_catalog)
         app._count_folders(threading.Event(), "initial")
         selected = [str(self.root)]
         self.assertIn("--dry-run", sort_command(True, selected, workspace=workspace))

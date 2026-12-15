@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-base=$(awk '$1 == "FROM" && $(NF - 1) == "AS" && $NF == "python-base" { print $2 }' Dockerfile)
+base=$(awk '$1 == "FROM" && NF == 2 { print $2 }' Dockerfile)
 version=$(sed -nE 's/^ARG PYTHON_VERSION=([0-9]+\.[0-9]+)$/\1/p' Dockerfile)
 if [ -z "$version" ]; then
     echo "Dockerfile must declare a versioned Python base image." >&2
