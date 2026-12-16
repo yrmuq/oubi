@@ -2,10 +2,11 @@
 """Пакетная разметка папки с картинками через PixAI Tagger v1.0.
 Пример: python tag_folder.py /путь/к/картинкам --model ./pixai-tagger-v1.0
 Для каждой картинки .txt с тегами пишется в подпапку tags, плюс общий tags.csv.
-Уже размеченные картинки (есть .txt) пропускаются, так что скрипт можно прерывать и запускать снова.
+При повторном запуске проверяются CSV и включённые TXT.
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from oubi_files import JPEG_XL_SUFFIX, image_files, open_image, sidecar_path, stored_image_path
+from oubi_files import JPEG_XL_SUFFIX, atomic_text, image_files, open_image, sidecar_path, stored_image_path
 from oubi_gpu import DEPENDENCIES, GpuError
 from oubi_index import report_changes
 from oubi_nvidia import GPU_UUID, nvidia_device
@@ -258,11 +259,35 @@ def list_model_files(repo_id):
     return info.sha, files
 
 
-def download_model(repo_id):
+def download_model(repo_id, *, emit=print):
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-    print(say(49), flush=True)
-    revision, files = list_model_files(repo_id)
+    emit(say(49), flush=True)
+    manifest = Path(os.getenv("HF_HOME", "~/.cache/huggingface")).expanduser() / (
+        "oubi-" + hashlib.sha256(repo_id.encode()).hexdigest() + ".json")
+    try:
+        revision, files = list_model_files(repo_id)
+    except Exception as error:
+        try:
+            revision, files = json.loads(manifest.read_text(encoding="utf-8"))
+            if not re.fullmatch(r"[a-f0-9]{40}", revision) or not files:
+                raise ValueError
+            for name, size in files:
+                cached = cached_file(repo_id, name, revision)
+                if not cached or (size and os.path.getsize(cached) != size):
+                    raise ValueError
+        except (ValueError, TypeError, OSError):
+            raise error
+        emit(say(427), flush=True)
+        return revision
+
+    def remember():
+        if manifest.parent.is_dir():
+            try:
+                with atomic_text(manifest) as stream:
+                    json.dump([revision, files], stream)
+            except OSError:
+                emit(failure(428), file=sys.stderr)
     total = sum(size for _, size in files)
     cached = 0
     missing = []
@@ -271,25 +296,27 @@ def download_model(repo_id):
             cached += size
         else:
             missing.append((name, size))
-    print(model_status_line(cached, total), flush=True)
+    emit(model_status_line(cached, total), flush=True)
     if not missing:
-        print(say(50), flush=True)
+        remember()
+        emit(say(50), flush=True)
         return revision
-    print(say(51, size=format_bytes(max(0, total - cached)), count=len(missing)), flush=True)
-    meter = DownloadMeter(total=total, cached=cached)
+    emit(say(51, size=format_bytes(max(0, total - cached)), count=len(missing)), flush=True)
+    meter = DownloadMeter(total=total, cached=cached, emit=emit)
     from huggingface_hub import hf_hub_download
 
     try:
         for name, size in missing:
-            print(say(52, name=name, size=format_bytes(size)), flush=True)
+            emit(say(52, name=name, size=format_bytes(size)), flush=True)
             hf_hub_download(repo_id=repo_id, filename=name, revision=revision,
                             tqdm_class=byte_progress(meter, name, size))
-            print(say(53, name=name), flush=True)
+            emit(say(53, name=name), flush=True)
     except Exception as error:
         if rate_limited(error):
-            print(say(54), flush=True)
+            emit(say(54), flush=True)
         raise
-    print(say(55), flush=True)
+    remember()
+    emit(say(55), flush=True)
     return revision
 
 
@@ -331,7 +358,7 @@ def load_tagger(model, device="auto", architecture=None):
 
 
 # ===== TAG THE FOLDER =====
-def find_pending_images(folders, exclude, force, report=None):
+def find_pending_images(folders, exclude, force, report=None, *, indexed=None, no_txt=False):
     last_report = float("-inf")
 
     def update(stage, done, total=None, *, immediate=False):
@@ -358,7 +385,8 @@ def find_pending_images(folders, exclude, force, report=None):
     update("checking", 0, total, immediate=True)
     pending = []
     for index, path in enumerate(ordered, 1):
-        if not sidecar_path(path).is_file():
+        if ((indexed is not None and str(stored_image_path(path)) not in indexed)
+                or (not no_txt and not sidecar_path(path).is_file())):
             pending.append((index, path))
         update("checking", index, total, immediate=index == total)
     return total, pending
@@ -408,22 +436,47 @@ def main():
         return 1
     if not report_preview:
         print(say(64), flush=True)
-    total, pending = find_pending_images(args.folder, args.exclude, args.force, report_scan if report_preview else None)
+    csv_path = Path(args.csv)
+    csv.field_size_limit(10**9)
+    rows = {}
+    fields = ["file", *ORDER]
+    duplicates = False
+    if csv_path.is_file() and csv_path.stat().st_size:
+        with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, strict=True)
+            if "file" not in (reader.fieldnames or []):
+                raise ValueError(failure(425))
+            fields.extend(name for name in reader.fieldnames if name not in fields)
+            for row in reader:
+                if not row.get("file") or None in row or None in row.values():
+                    raise ValueError(failure(425))
+                duplicates |= row["file"] in rows
+                rows[row["file"]] = row
+
+    def checkpoint():
+        with atomic_text(csv_path) as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows.values())
+
+    total, pending = find_pending_images(args.folder, args.exclude, args.force,
+                                         report_scan if report_preview else None,
+                                         indexed=rows, no_txt=args.no_txt)
     print(say(65, total=total, done=total - len(pending), left=len(pending)), flush=True)
     if report_preview:
         report_scan(None, 0, None)
     if not pending:
         print(say(66), flush=True)
 
-    csv_path = Path(args.csv)
-    new_csv = not csv_path.exists()
+    if duplicates or not csv_path.exists() or not csv_path.stat().st_size:
+        checkpoint()
     progress_root = os.environ.get("OUBI_PROGRESS_ROOT")
     started = time.time()
     done = 0
-    with open(csv_path, "a", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        if new_csv:
-            writer.writerow(["file"] + ORDER)
+    next_save = 0
+    processed = 0
+    dirty = False
+    try:
         for batch in chunked(pending, args.batch_size):
             loaded = []
             for index, path in batch:
@@ -432,7 +485,9 @@ def main():
                         loaded.append((index, path, image.convert("RGB")))
                 except Exception as error:
                     print(failure(67, path=path, error=error), file=sys.stderr)
+            processed += len(batch)
             if not loaded:
+                print(say(429, percent=f"{processed / len(pending):.0%}", done=processed, total=len(pending)), flush=True)
                 continue
             if len(loaded) == 1:
                 index, path, _image = loaded[0]
@@ -450,39 +505,60 @@ def main():
                     print(failure(67, path=path, error=result), file=sys.stderr)
                     continue
                 cats = categories_of(result)
+                key = str(stored_image_path(path))
                 if not args.no_txt:
                     sidecar = sidecar_path(path)
                     sidecar.parent.mkdir(exist_ok=True)
-                    sidecar.write_text(
-                        ", ".join(tag for name in ORDER for tag in cats[name]),
-                        encoding="utf-8",
-                    )
-                writer.writerow([str(stored_image_path(path))] + [", ".join(cats[name]) for name in ORDER])
+                    if sidecar.parent.is_symlink():
+                        raise ValueError(sidecar)
+                    # Preserve user-authored TXT during CSV recovery.
+                    if args.force or not sidecar.exists():
+                        with atomic_text(sidecar) as stream:
+                            stream.write(", ".join(tag for name in ORDER for tag in cats[name]))
+                rows[key] = {**rows.get(key, {}), "file": key,
+                             **{name: ", ".join(cats[name]) for name in ORDER}}
+                dirty = True
                 last_tagged = path
                 done += 1
-                if done % 50 == 0:
-                    handle.flush()
                 elapsed = time.time() - started
-                rate = done / elapsed if elapsed else 0
-                left = (len(pending) - done) / rate / 3600 if rate else 0
-                percent = done / len(pending) * 100 if pending else 100
+                rate = processed / elapsed if elapsed else 0
+                left = (len(pending) - processed) / rate / 3600 if rate else 0
+                percent = processed / len(pending) * 100 if pending else 100
                 print(
                     say(
                         70,
                         percent=f"{percent:.0f}",
-                        done=done,
+                        done=processed,
                         total=len(pending),
                         rate=f"{rate:.2f}",
                         left=f"{left:.1f}",
                     ),
                     flush=True,
                 )
+            if last_tagged is None:
+                print(say(429, percent=f"{processed / len(pending):.0%}", done=processed, total=len(pending)), flush=True)
+            if dirty and (processed % 100 < len(batch) or time.monotonic() >= next_save):
+                checkpoint()
+                dirty = False
+                next_save = time.monotonic() + 15
             if report_preview and last_tagged is not None:
-                handle.flush()
                 print(TAG_PREVIEW_EVENT + json.dumps(str(last_tagged)), flush=True)
+    finally:
+        if dirty:
+            checkpoint()
     print(say(71, count=done))
+    if done != len(pending):
+        print(failure(430, count=len(pending) - done), file=sys.stderr)
+        return 1
     return 0
 
 
 if __name__ == "__main__":
+    import signal
+
+    def stop(signum, frame):
+        signal.signal(signum, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
     sys.exit(main())

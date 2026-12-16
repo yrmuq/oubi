@@ -27,7 +27,7 @@ if ! docker exec "$service" test -S /run/oubi-tpm/service.sock; then
     exit 1
 fi
 
-docker run --rm --network none --user 1000:1000 --entrypoint python \
+docker run --rm --network none --user 1000:1000 --entrypoint python3 \
     -v "$sockets:/run/oubi-tpm:ro" -i "$client_image" - <<'PY'
 import json
 import socket
@@ -40,7 +40,7 @@ with socket.socket(socket.AF_UNIX) as connection:
     assert json.load(connection.makefile("rb")) == {"error": "unavailable"}
 PY
 
-docker run --rm --network none --user 1001:1001 --entrypoint python \
+docker run --rm --network none --user 1001:1001 --entrypoint python3 \
     -v "$sockets:/run/oubi-tpm:ro" -i "$client_image" - <<'PY'
 import socket
 

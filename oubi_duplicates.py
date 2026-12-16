@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import RLock
 
-from oubi_files import IMAGE_EXTS, JPEG_XL_SUFFIX, file_revision, image_files, image_revision, open_image
+from oubi_files import IMAGE_EXTS, JPEG_XL_SUFFIX, content_revision, file_revision, image_files, image_revision, open_image
 
 DATABASE_NAME = "duplicates.sqlite3"
 MAX_DISTANCE = 8
@@ -69,7 +69,7 @@ def duplicate_file(workspace, relative):
     info = path.lstat()
     revision = file_revision(info)
     # A Cryptomator remount can assign new device and inode numbers.
-    saved_revision = f"{info.st_size}:{info.st_mtime_ns}" if workspace.data else revision
+    saved_revision = content_revision(path, revision) if workspace.data else revision
     return path, saved_revision, revision, info.st_size
 
 
@@ -243,6 +243,18 @@ def scan_duplicates(store, workspace, folders, cancelled, progress, report_error
 
     with closing(store.copy()) as connection:
         cached = {row[0]: row for row in connection.execute("SELECT * FROM images")}
+        stale = []
+        for relative in cached.keys() - candidates:
+            if cancelled():
+                return None
+            try:
+                candidate_path(workspace, relative).lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                stale.append((relative,))
+            except (OSError, ValueError):
+                continue
+        connection.executemany("DELETE FROM images WHERE path = ?", stale)
+        connection.executemany("DELETE FROM dismissed WHERE left_path = ?1 OR right_path = ?1", stale)
         entries = []
         for done, relative in enumerate(sorted(candidates), 1):
             if cancelled():

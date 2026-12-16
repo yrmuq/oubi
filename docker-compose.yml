@@ -1,7 +1,8 @@
 services:
   oubi:
     container_name: oubi
-    image: ghcr.io/yrmuq/oubi:0.7.0@sha256:6b433b053e3447932cee59cf427e364670337ea6c6598e06424c4c328dcd4e9f
+    image: ghcr.io/yrmuq/oubi:${APP_TAG:-latest}
+    stop_grace_period: 2m
     ports:
       - "8080:8080"
     user: "${PUID}:${PGID}"

@@ -1,5 +1,6 @@
-FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS runtime
-FROM runtime AS build
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS test-client
+RUN apt-get update && apt-get install -y --no-install-recommends python3
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS build
 
 ENV GOTOOLCHAIN=auto
 WORKDIR /src
@@ -14,10 +15,10 @@ RUN sh check.sh \
     && cp "$(go list -m -f '{{.Dir}}' golang.org/x/sys)/LICENSE" /out/LICENSE.x-sys \
     && cp "$(go env GOROOT)/LICENSE" /out/LICENSE.go
 
-FROM runtime
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ENV GOMAXPROCS=1
 RUN --mount=type=bind,source=dependencies/os-refresh.txt,target=/tmp/os-refresh.txt apt-get update \
-    && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+    && apt-get upgrade -y --no-install-recommends && rm -f /usr/bin/pebble && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0755 /run/oubi-tpm && install -d -m 0700 /var/lib/oubi-tpm
 COPY --from=build /out/oubi-tpm /usr/local/bin/oubi-tpm
 COPY --from=build /out/LICENSE.* /usr/share/licenses/oubi-tpm/

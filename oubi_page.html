@@ -795,6 +795,7 @@ let gpuProgress = null;
 let sendingGpuRequest = false;
 let statusRequest = 0;
 let statusShown = 0;
+let scheduleGeneration = null;
 let scheduleData = { rules: [], vault: false, tpm: false };
 let changingSchedule = false;
 let readingSchedules = false;
@@ -1402,13 +1403,16 @@ function renderFolders() {
   for (const { folder, name } of tiles) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "folder" + (selected.has(folder.path) ? " on" : "");
+    button.className = "folder" + ((selected.has(folderLocation) || selected.has(folder.path)) ? " on" : "");
     const label = document.createElement("span");
     label.className = "name";
     label.textContent = name;
     button.append(folderIcon(folder), label);
     button.title = t(181);
     button.onclick = () => {
+      if (selected.delete(folderLocation)) {
+        for (const child of folders) selected.add(child.path);
+      }
       if (selected.has(folder.path)) selected.delete(folder.path);
       else selected.add(folder.path);
       button.classList.toggle("on", selected.has(folder.path));
@@ -1495,7 +1499,7 @@ function takeFolderFiles(files) {
 function updateSelectAll() {
   const currentOnly = folders.length === 1 && folders[0].path === folderLocation;
   const label = t(currentOnly ? 254 : 83);
-  const active = folders.length > 0 && folders.every(folder => selected.has(folder.path));
+  const active = selected.has(folderLocation) || (!folderFiles.length && folders.length > 0 && folders.every(folder => selected.has(folder.path)));
   allFolders.title = label;
   allFolders.setAttribute("aria-label", label);
   allFolders.setAttribute("aria-pressed", String(active));
@@ -1638,6 +1642,7 @@ function useVault(scope, folder) {
   if (scope === vaultScope) return;
   if (deleteDialog.open && !deleteBusy) deleteDialog.close();
   vaultScope = scope;
+  scheduleGeneration = null;
   deletionStatus = null;
   closeDeletionMenu();
   renderDeletionQueue();
@@ -1717,12 +1722,17 @@ async function changeVault(action, password) {
 function loadFolders() {
   const request = ++folderRequest;
   const query = folderLocation ? "?folder=" + encodeURIComponent(folderLocation) : "";
-  workspaceData("/api/folders" + query).then(data => {
-    if (request === folderRequest && Array.isArray(data)) takeFolders(data);
-  }).catch(() => {});
-  workspaceData("/api/folder-images" + query).then(data => {
-    if (request === folderRequest && Array.isArray(data?.files)) takeFolderFiles(data.files);
-  }).catch(() => {});
+  const failed = () => {
+    if (request === folderRequest) showNotice(errorText(433));
+  };
+  workspaceData("/api/folders" + query, undefined, { trackMutations: false }).then(data => {
+    if (!Array.isArray(data)) failed();
+    else if (request === folderRequest) takeFolders(data);
+  }).catch(failed);
+  workspaceData("/api/folder-images" + query, undefined, { trackMutations: false }).then(data => {
+    if (!Array.isArray(data?.files)) failed();
+    else if (request === folderRequest) takeFolderFiles(data.files);
+  }).catch(failed);
 }
 
 async function loadGallery(reset = false) {
@@ -2019,14 +2029,26 @@ async function showImage(root, path) {
   if (previewRequest?.key === imageKey) return;
   cancelPreviewRequest();
   const previous = document.getElementById("shot");
-  const image = shown === imageKey ? previous : new Image();
+  const image = new Image();
   const request = { key: imageKey, path, image, controller: new AbortController() };
   previewRequest = request;
   previewRevision = "";
   renderDeleteControls();
   if (image !== previous) {
     if (!hasFile) document.getElementById("tags").textContent = t(205);
-    const query = "path=" + encodeURIComponent(path);
+    let query = "path=" + encodeURIComponent(path);
+    if (root === "images") {
+      const file = await workspaceData("/api/revision?" + query, request.controller.signal,
+        { trackMutations: false }).catch(() => null);
+      if (previewRequest !== request) return;
+      if (!file?.revision) {
+        clearImage(errorText(432), path);
+        previewRequest = null;
+        return;
+      }
+      request.revision = file.revision;
+      query += "&revision=" + encodeURIComponent(file.revision);
+    }
     image.dataset.original = workspaceUrl("/api/file?display=1&root=" + root + "&" + query);
     image.src = vaultScope && root === "images" ? workspaceUrl("/api/thumbnail?" + query) : image.dataset.original;
     let timeout;
@@ -2066,7 +2088,12 @@ async function showImage(root, path) {
   if (!data || previewRequest !== request) return;
   document.getElementById("who").textContent = (data.character || "").split("_").join(" ");
   tagText = data.text || "";
-  previewRevision = data.revision || "";
+  if (data.revision !== request.revision) {
+    clearImage(errorText(187), path);
+    previewRequest = null;
+    return;
+  }
+  previewRevision = request.revision;
   renderDeleteControls();
   paintTags(tagText);
   refreshGenreGhosts();
@@ -2222,6 +2249,13 @@ async function tick() {
   statusShown = request;
   vaultToggle.hidden = !data.vault_enabled;
   useVault(data.vault_scope || "", data.vault_folder);
+  if (scheduleGeneration !== null && scheduleGeneration !== data.schedule_generation) {
+    workspaceMutation++;
+    loadFolders();
+    loadGallery();
+    if (appMode === "duplicates") loadDuplicatePage();
+  }
+  scheduleGeneration = data.schedule_generation;
   updateDeletionQueue(data.deletions);
   rocmState = data.rocm;
   nvidiaState = data.nvidia;
@@ -2448,6 +2482,8 @@ function showNotice(message = "") {
 async function start(mode) {
   showNotice();
   const scope = vaultScope;
+  if (["sort", "plan", "all"].includes(mode) && !await flushGenres()) return;
+  if (vaultScope !== scope) return;
   try {
     const response = await fetch("/api/job", {
       method: "POST",
@@ -2942,16 +2978,34 @@ function applyGhost(input, ghost) {
   showSuggest(input);
 }
 
+let genresDirty = false;
+let savingGenres = Promise.resolve(true);
+
 function saveGenres() {
+  genresDirty = true;
   clearTimeout(genreTimer);
-  genreTimer = setTimeout(() => {
-    fetch("/api/genres", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ genres }),
-    });
-  }, 300);
+  genreTimer = setTimeout(flushGenres, 300);
 }
+
+function flushGenres() {
+  clearTimeout(genreTimer);
+  if (!genresDirty) return savingGenres;
+  genresDirty = false;
+  const body = JSON.stringify({ genres });
+  savingGenres = savingGenres.then(async () => {
+    try {
+      const response = await fetch("/api/genres", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true,
+      });
+      if (response.ok) return true;
+    } catch {}
+    genresDirty = true;
+    showNotice(errorText(431));
+    return false;
+  });
+  return savingGenres;
+}
+window.addEventListener("pagehide", flushGenres);
 
 function refreshGenreGhosts() {
   for (const input of document.querySelectorAll(".genre-field input")) {
@@ -3275,9 +3329,9 @@ folderOrder.onclick = () => {
 };
 allFolders.onclick = () => {
   clearTimeout(folderSelectionTimer);
-  const every = folders.length > 0 && folders.every((folder) => selected.has(folder.path));
-  if (every) selected.clear();
-  else for (const folder of folders) selected.add(folder.path);
+  const every = allFolders.getAttribute("aria-pressed") === "true";
+  selected.clear();
+  if (!every) selected.add(folderLocation);
   vocab = [];
   renderFolders();
   loadGallery(true);

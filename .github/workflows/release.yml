@@ -1,55 +1,36 @@
-name: Feature release
+name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        options: [minor, major, patch]
+        default: minor
+        required: true
+      fixes_only:
+        description: Confirm this manual patch contains only fixes
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 17 * * 5"
 
-permissions: {}
-concurrency:
-  group: oubi-stable-releases
-  queue: max
+permissions:
+  contents: write
+  actions: write
+  pull-requests: read
+  packages: write
 
 jobs:
-  gate:
-    if: ${{ startsWith(github.event.head_commit.message, 'Merge branch ''dev''') }}
-    runs-on: ubuntu-26.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      program: ${{ steps.diff.outputs.program }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: diff
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
-        run: |
-          if [[ $(git show -s --format=%s "$HEAD_SHA") != "Merge branch 'dev'" ]]; then exit 0; fi
-          error=$(mktemp)
-          if ! latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"$error"); then
-            if ! grep -Fq 'HTTP 404' "$error"; then cat "$error" >&2; exit 1; fi
-            latest=''
-          fi
-          program=$(sh scripts/program-changes.sh "${latest:-$BEFORE}" "$HEAD_SHA")
-          echo "program=$program" >> "$GITHUB_OUTPUT"
-          if [[ $program == true ]]; then
-            bash scripts/verify-release-scan.sh "$(git rev-parse "$HEAD_SHA^2")"
-          fi
-
-  publish:
-    needs: gate
-    if: ${{ needs.gate.outputs.program == 'true' }}
+  release:
+    uses: yrmuq/.github/.github/workflows/docker-release.yml@main
     permissions:
       contents: write
+      actions: write
+      pull-requests: read
       packages: write
-    uses: ./.github/workflows/publish-image.yml
     with:
-      channel: feature
-      ref: ${{ github.sha }}
+      bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
+      fixes_only: ${{ inputs.fixes_only || false }}
     secrets:
-      release_token: ${{ secrets.OUBI_RELEASE_TOKEN }}
+      RELEASE_PUSH_TOKEN: ${{ secrets.OUBI_RELEASE_TOKEN }}

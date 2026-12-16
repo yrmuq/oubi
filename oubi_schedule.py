@@ -199,6 +199,10 @@ class Schedules:
                     or rule.get("source") not in ("images", "vault") or rule.get("action") not in SCHEDULE_ACTIONS
                     or (rule["source"] == "vault" and not isinstance(rule.get("credential"), str))):
                 raise ValueError
+            if (any(type(rule[key]) is not int or rule[key] < 0
+                    for key in ("slot", "last_run", "result") if key in rule)
+                    or type(rule.get("blocked", False)) is not bool):
+                raise ValueError
             parse_cron(rule["cron"])
             schedule_folder(rule.get("folder"))
             if rule.get("result") == 333:

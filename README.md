@@ -26,7 +26,7 @@
 ## Features
 
 - Select source folders, identify images, and preview saved tags in the browser.
-- Tag JPEG, PNG, WebP, BMP, GIF, and JPEG XL images. Resume from `tags/<image filename>.txt`, such as `tags/photo.jpg.txt`. Set `OUBI_FORCE=1` to tag those images again.
+- Tag JPEG, PNG, WebP, BMP, GIF, and JPEG XL images. Resume from the CSV and matching sidecars such as `tags/photo.jpg.txt`. Missing CSV entries are rebuilt without replacing existing sidecars. Set `OUBI_FORCE=1` to tag those images again.
 - Find visually similar images across selected folders with Duplicates. Compare pairs side by side, keep either copy, delete both, or mark the pair as different.
 - Plan a sort from `tags.csv`, then copy or move images. Numbered pages stay in their series and original art can be sorted by configured genres.
 - Open a Cryptomator vault and choose whether sorted images stay inside it or go to the usual output folder.
@@ -40,7 +40,7 @@
 | Input | Action |
 | :--- | :--- |
 | Folder tile | Click to select a source folder. Double-click or press Right Arrow to open it and see its subfolders and images. Hover over the folder badges to see the tagging and sorting counts. A green badge marks a tagged image and a white badge marks an untagged image. Use the up arrow to return to the parent folder. |
-| Square selection button | Select all visible folders or select the current folder when it has no subfolders. |
+| Square selection button | Select the current folder, including its own files and all visible subfolders. Click again to clear the selection. |
 | Tile size and order | Resize tiles with the slider. Folders always come first, with untagged images first among the files by default. The order button switches between this order and name order. Both modes compare names by symbols, numbers, then letters. |
 | Image tile | Click to open the image in the preview. Press and hold, right-click, or press Shift+F10 on a focused tile to open its delete action. Confirm the file name before deleting. |
 | Trash icon on the preview | Confirm permanent removal of the current image and add it to the deletion queue. |
@@ -55,18 +55,18 @@
 | Default panel layout | Find tag search and active filters under the preview. Genre tags in Sorting and favorites in Gallery appear under the current image's tags. |
 | `Import` / `Export` | Transfer favorites from the active library or the panel layout as JSON. Import merges favorites and replaces the panel layout. |
 | Hold an image tag | Add or remove the tag from favorites. The Gallery groups saved tags by character or event. |
-| `Sort` | Copy the selected folders' tagged images into their destinations. Set `OUBI_MOVE=1` to move them. |
+| `Sort` | Copy the selected folders' tagged images into their destinations. Set `OUBI_MOVE=1` to move them. Allow space for a full copy before removal. If interrupted before removal, originals and completed copies can coexist. Each series gets a unique directory and the highest rating of its pages. |
 | Lock icon | Unlock or lock the Cryptomator vault from the folder controls. |
 | Schedules | Run identification, duplicate search, or both in the background. View the last run and its result. |
 | **Migration** | In Sorting mode, move images and their tag sidecars into folders by modification date. |
 | `Sort destination` | With the vault open, choose the destination for both sorting and its plan. |
 | `Sort plan` | Show destination paths before copying or moving. A plan may write `unknown_genders.txt`. |
 | `+` / `−` | Add a genre field or remove the last one, keeping at least one field available. |
-| `OUBI_NO_TXT=1` | Skip writing tag sidecars. Resume relies on sidecars that already exist. |
+| `OUBI_NO_TXT=1` | Skip writing tag sidecars. Resume from the CSV alone. |
 | `OUBI_NSFW_FROM` | Use `q` to include `rating:q` and `rating:e`, or `e` to include only `rating:e`. |
-| `OUBI_COPY_TXT=1` | Copy or move accompanying `.txt` files with sorted images. |
+| `OUBI_COPY_TXT=1` | Include tag sidecars at the destination. With export off, a move archives the sidecars under `moved-tags/` beside the source CSV. |
 | `OUBI_BATCH_SIZE` | Set the number of images in a model pass. The CPU default is `1`. |
-| `OUBI_MODEL` | Use a Hugging Face model ID or a model directory visible to the container. Oubi resolves the current Hub revision at the start of each tagging run. |
+| `OUBI_MODEL` | Use a Hugging Face model ID or a model directory visible to the container. Oubi checks the current Hub revision and falls back to the last complete cached revision when offline. |
 | `OUBI_GENRE_1`–`OUBI_GENRE_20` | Set initial genre tags in order. A saved genre list in the web interface takes precedence. |
 
 Put optional gender overrides in `genders.csv` under the data directory as headerless rows like `hatsune_miku,f`. Copy entries from `unknown_genders.txt` into that file, add `f` or `m`, then sort again.
@@ -88,19 +88,15 @@ The container uses CPU inference by default. On Linux x86_64 with compatible har
 
 ### Release Scheme
 
-Feature releases use `X.Y.0`. Weekly automated dependency and security patch releases use `X.Y.Z` with `Z > 0`. Both publish stable images. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
+Breaking releases increment the major version. Feature releases use `X.Y.0`. Manual fixes can increment the patch version. Weekly automated dependency and security patch releases use `X.Y.Z` with `Z > 0`. Both publish stable images. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
 
-Dependency and security updates target `main`. The weekly Trivy scan checks the repository and supported images on Fridays at 09:00 UTC. The weekly stable build selects the `main` commit at Friday 17:00 UTC and skips weeks without program changes since the latest stable tag.
-
-Stable publication uses the container digests that passed Trivy. Fixable High and Critical findings block publication unless an applicable, explicitly approved waiver is active. The report retains waived findings, and the weekly updater proposes removing obsolete waivers.
-
-The `SHA256SUMS` release asset lists the digests of the published Oubi and TPM OCI indexes.
+Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency and security changes. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
 
 ### Docker / Self-Hosting
 
-Put the [Compose file](docker-compose.yml) and the [environment example](docs/examples/.env) in the same folder. Copy the example to `.env` and fill in your image and output paths, `LOCATION`, `PUID`, and `PGID`. The Compose examples pin Oubi and the optional TPM service to a stable version and digest.
+Put the [Compose file](docker-compose.yml) and [environment example](docs/examples/.env) in the same folder. For a new installation copy the example to `.env` and fill in the paths, `LOCATION`, `PUID` and `PGID`. On upgrade keep the existing `.env`, Compose project name, bind mounts and named volumes. Keep the same host and TPM keys for scheduled vault jobs.
 
-For an arm64 installation or an update to a pinned deployment, set each `image:` to the new version tag and matching digest from the [release notes](https://github.com/yrmuq/oubi/releases/latest) before running the commands below. To follow the current stable channel, set the Oubi image to `ghcr.io/yrmuq/oubi:latest` and the optional TPM image to `ghcr.io/yrmuq/oubi:tpm-latest` in your Compose files.
+With `APP_TAG` unset, `docker compose pull` followed by `docker compose up -d` follows stable releases including major upgrades. Set `APP_TAG` to a published tag including its `v` prefix to pin both images. Use the Compose files from the same release. Through v0.8.0 the TPM image used the `oubi:tpm-*` tags. Switch to the new overlay when the matching `ghcr.io/yrmuq/oubi-tpm` stable image is published.
 
 Create the host directories for `/data`, `/cache`, and `/output`, and give your configured container user write access. The user also needs write access to the source folder when writing sidecars or moving originals.
 
@@ -113,7 +109,11 @@ docker compose up -d
 
 Open `http://YOUR_SERVER:8080`, choose source folders, and use `Identify`, `Sort plan`, or `Sort`. To use a different host port, edit the left side of `8080:8080` under `ports` in the Compose file. For example, `8095:8080` opens Oubi on port `8095`. The application downloads model weights into `/cache` on startup. If the selected model requires Hugging Face authentication, set `HF_TOKEN` in your local `.env`.
 
-Oubi writes tag sidecars, skips images that already have them, copies sorted images, and uses the `q` NSFW cutoff by default. Add a tagging or sorting override under `environment` in the Compose file only when you want to change that behavior.
+The web interface has no built-in login. Keep it on a trusted network and use authenticated HTTPS for remote access.
+
+When updating from an older release, finish active jobs, empty the deletion queue and close the vault first. Keep a backup of your data and vault. On the first Identify run Oubi keeps the last CSV row for each path. Run duplicate search again to rebuild vault comparisons using content hashes. Existing GPU environments and model files remain in their volumes. If the new image requires a different Python or GPU build, use Install for the selected device. Allow one online startup to record the complete model revision for offline use.
+
+Oubi writes tag sidecars, skips completed images, copies sorted images, and uses the `q` NSFW cutoff by default. Add a tagging or sorting override under `environment` in the Compose file only when you want to change that behavior.
 
 | Container Path | Purpose |
 | :--- | :--- |
@@ -183,7 +183,7 @@ docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml pull
 docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml up -d
 ```
 
-The standard Oubi image includes Cryptomator CLI and `fuse3`. The override mounts encrypted files at `/crypt` and enables FUSE access. It grants `SYS_ADMIN` and selects `apparmor:unconfined` for FUSE mounting. When Oubi finds `/crypt/vault.cryptomator` at startup, it shows a lock in the folder controls. Click it and enter the password to switch to vault folders in the current browser session. On the first unlock, Oubi builds `.oubi/index.sqlite3` in the vault and shows progress in the terminal. Later unlocks reuse that index for browsing, counts, search, and suggestions. Tagging, sorting, and deletion in Oubi update the affected entries. The recount control rebuilds the index from the files and tag metadata. Click the lock again after any active job finishes or stops to return to the ordinary source folders. Serve the web interface over authenticated HTTPS when accessing it remotely.
+The standard Oubi image includes Cryptomator CLI and `fuse3`. The override mounts encrypted files at `/crypt` and enables FUSE access. It grants `SYS_ADMIN` and selects `apparmor:unconfined` for FUSE mounting. When Oubi finds `/crypt/vault.cryptomator` at startup, it shows a lock in the folder controls. Click it and enter the password to switch to vault folders in the current browser session. On the first unlock, Oubi builds `.oubi/index.sqlite3` in the vault and shows progress in the terminal. Later unlocks reuse that index for browsing, counts, search, and suggestions. Tagging, sorting, and deletion in Oubi update the affected entries. The recount control rebuilds the index from the files and tag metadata. Click the lock again after any active job finishes or stops to return to the ordinary source folders.
 
 Set `OUBI_CRYPT_FOLDER` in `.env` when using the Cryptomator override, for example `OUBI_CRYPT_FOLDER="Photos/Archive/To review"`. If you use a custom Compose file, pass `OUBI_CRYPT_FOLDER` in the Oubi service's `environment`. Recreate the container to apply the value. Oubi opens the path inside the vault after unlocking or reloading an unlocked vault. A leading slash also starts at the vault root. An empty value starts at the root. If the folder is unavailable, Oubi starts at the root and shows a notice. Use the up arrow to open parent folders.
 

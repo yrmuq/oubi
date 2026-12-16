@@ -1,0 +1,37 @@
+profile: docker
+name: oubi
+id: yrmuq.oubi
+ecosystem: docker
+architectures: [x86_64, aarch64]
+formats: [docker]
+versions: [VERSION]
+inputs:
+  - Dockerfile
+  - tpm/Dockerfile
+  - tpm/go.mod
+  - tpm/go.sum
+  - entrypoint.sh
+  - requirements.txt
+  - dependencies/cpu-amd64.lock.txt
+  - dependencies/cpu-arm64.lock.txt
+  - dependencies/gpu.json
+  - dependencies/cryptomator.json
+  - dependencies/cryptomator-runtime.json
+  - dependencies/shared.txt
+  - dependencies/jxl.txt
+  - dependencies/pip.txt
+  - dependencies/default-model.txt
+  - dependencies/os-refresh.txt
+  - scripts/check-image.sh
+  - scripts/smoke-container.sh
+  - scripts/smoke-tpm.sh
+commands:
+  check: >-
+    sh scripts/check.sh --shell &&
+    OUBI_CRYPT=/tmp/vault docker compose --env-file docs/examples/.env -f docker-compose.yml -f docker-compose.tpm.yml -f docker-compose.cryptomator.yml config --quiet
+  test: sh scripts/check-image.sh
+docker:
+  license: GPL-3.0-only
+  variants:
+    default: Dockerfile
+    tpm: tpm/Dockerfile
