@@ -26,7 +26,7 @@
 ## Features
 
 - Select source folders, identify images, and preview saved tags in the browser.
-- Tag JPEG, PNG, WebP, BMP, GIF, and JPEG XL images. Resume from the CSV and matching sidecars such as `tags/photo.jpg.txt`. Missing CSV entries are rebuilt without replacing existing sidecars. Set `OUBI_FORCE=1` to tag those images again.
+- Tag JPEG, PNG, WebP, BMP, GIF, and JPEG XL images. Identify and scheduled jobs skip images with an existing sidecar such as `tags/photo.jpg.txt`, even when the image is missing from `tags.csv`. Sorting still needs categorized CSV entries. Set `OUBI_FORCE=1` to retag selected images and replace their TXT files.
 - Find visually similar images across selected folders with Duplicates. Compare pairs side by side, keep either copy, delete both, or mark the pair as different.
 - Plan a sort from `tags.csv`, then copy or move images. Numbered pages stay in their series and original art can be sorted by configured genres.
 - Open a Cryptomator vault and choose whether sorted images stay inside it or go to the usual output folder.

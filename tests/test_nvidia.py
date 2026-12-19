@@ -87,7 +87,8 @@ class NvidiaTests(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=False):
             with patch("sys.argv", ["tag_folder.py", "/images", "--device", "nvidia", "--gpu-uuid", SECOND]):
-                with patch("tag_folder.load_tagger", side_effect=load):
+                with patch("tag_folder.find_pending_images", return_value=(1, [(1, "/images/new.png")])), \
+                        patch("tag_folder.load_tagger", side_effect=load):
                     self.assertEqual(main(), 1)
         torch = SimpleNamespace(version=SimpleNamespace(hip=None, cuda="13.0"), cuda=SimpleNamespace(is_available=lambda: True))
         self.assertEqual(nvidia_device(torch), 0)
