@@ -1,1 +1,1 @@
-Refresh on first scheduled dependency build.
+Ubuntu 26.04 security refresh for CVE-2026-150246 (shadow 1:4.17.4-2ubuntu3.2).
