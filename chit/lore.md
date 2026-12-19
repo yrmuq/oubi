@@ -15,6 +15,7 @@
 - In the web interface, show the GPU bundle and its estimated download size in the shared terminal before starting a download. Accept `y` or `n` there for the specific pending installation or removal request.
 - Protect GPU runtime packages while a job uses them and retain a shared CUDA build while another card remains configured for it.
 - Read and write image tag sidecars only in the image directory's `tags/` subfolder, using the full image filename plus `.txt` to distinguish images with the same stem.
+- Treat an existing TXT sidecar as complete even without a matching CSV row so manual and scheduled jobs skip older libraries. Use the CSV alone in `--no-txt` mode and retag explicitly with `--force`.
 - Image deletion applies only to the confirmed file revision in its original workspace and removes only that image's tag sidecar and index entries.
 - Deleting an image from its browser tile works even when its contents cannot be decoded.
 - Leave existing `YYYY-Q1`–`YYYY-Q4` folders and their contents untouched during migration so reruns do not move sorted images.

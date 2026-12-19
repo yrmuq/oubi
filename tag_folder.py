@@ -2,7 +2,7 @@
 """Пакетная разметка папки с картинками через PixAI Tagger v1.0.
 Пример: python tag_folder.py /путь/к/картинкам --model ./pixai-tagger-v1.0
 Для каждой картинки .txt с тегами пишется в подпапку tags, плюс общий tags.csv.
-При повторном запуске проверяются CSV и включённые TXT.
+При повторном запуске достаточно TXT. В режиме --no-txt проверяется CSV.
 """
 import argparse
 import csv
@@ -385,8 +385,12 @@ def find_pending_images(folders, exclude, force, report=None, *, indexed=None, n
     update("checking", 0, total, immediate=True)
     pending = []
     for index, path in enumerate(ordered, 1):
-        if ((indexed is not None and str(stored_image_path(path)) not in indexed)
-                or (not no_txt and not sidecar_path(path).is_file())):
+        if no_txt:
+            tagged = indexed is not None and str(stored_image_path(path)) in indexed
+        else:
+            # Existing libraries can have sidecars without a matching CSV entry.
+            tagged = sidecar_path(path).is_file()
+        if not tagged:
             pending.append((index, path))
         update("checking", index, total, immediate=index == total)
     return total, pending
@@ -427,13 +431,6 @@ def main():
     if gfx:
         print("HSA_OVERRIDE_GFX_VERSION:", gfx)
     print(say(62, count=args.batch_size), flush=True)
-    print(say(63), flush=True)
-
-    try:
-        tagger = load_tagger(args.model, args.device, args.gpu_arch)
-    except GpuError as error:
-        print(failure(error.message_id), file=sys.stderr, flush=True)
-        return 1
     if not report_preview:
         print(say(64), flush=True)
     csv_path = Path(args.csv)
@@ -467,6 +464,13 @@ def main():
         report_scan(None, 0, None)
     if not pending:
         print(say(66), flush=True)
+    else:
+        print(say(63), flush=True)
+        try:
+            tagger = load_tagger(args.model, args.device, args.gpu_arch)
+        except GpuError as error:
+            print(failure(error.message_id), file=sys.stderr, flush=True)
+            return 1
 
     if duplicates or not csv_path.exists() or not csv_path.stat().st_size:
         checkpoint()
@@ -511,7 +515,7 @@ def main():
                     sidecar.parent.mkdir(exist_ok=True)
                     if sidecar.parent.is_symlink():
                         raise ValueError(sidecar)
-                    # Preserve user-authored TXT during CSV recovery.
+                    # Preserve a sidecar created after the initial scan.
                     if args.force or not sidecar.exists():
                         with atomic_text(sidecar) as stream:
                             stream.write(", ".join(tag for name in ORDER for tag in cats[name]))

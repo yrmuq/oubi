@@ -81,20 +81,59 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn(str(path), self.csv.read_text())
         self.assertFalse(self.log.exists())
 
-    def test_tag_resume_force_and_recovery(self):
+    def test_tag_resume_with_only_sidecars_does_not_load_model(self):
+        workspace = web.Workspace.encrypted(self.src)
+        album = self.src / "2025-Q3"
+        album.mkdir()
+        image = album / "old.jpg"
+        image.touch()
+        txt = sidecar_path(image)
+        txt.parent.mkdir()
+        txt.write_text("manual")
+        with patch.dict(os.environ, {"OUBI_FORCE": "0", "OUBI_NO_TXT": "0"}):
+            command = web.tag_command([str(album)], workspace=workspace)
+        with patch.object(sys, "argv", command[1:]), patch.object(tag_folder, "load_tagger") as load, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(tag_folder.main(), 0)
+            load.assert_not_called()
+        self.assertEqual(txt.read_text(), "manual")
+
+    def test_tag_mixed_folder_skips_old_txt_despite_different_csv_path(self):
+        old = self.src / "photo.jpg"
+        old.touch()
+        txt = sidecar_path(old)
+        txt.parent.mkdir()
+        txt.write_text("manual")
+        self.csv.write_text("file,general\nphoto.jpg,original\n")
+        new = self.src / "photo.png"
+        Image.new("RGB", (4, 4)).save(new)
+        self.assertEqual(self.tag(), 0)
+        self.assertEqual(txt.read_text(), "manual")
+        self.assertEqual(sidecar_path(new).read_text(), "test")
+        with self.csv.open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([(r["file"], r["general"]) for r in rows],
+                         [("photo.jpg", "original"), (str(new), "test")])
+
+    def test_tag_force_and_csv_only_resume(self):
         path = self.src / "main.png"
         Image.new("RGB", (4, 4)).save(path)
         self.assertEqual(self.tag(), 0)
+        sidecar_path(path).write_text("manual")
         self.assertEqual(self.tag("--force"), 0)
+        self.assertEqual(sidecar_path(path).read_text(), "test")
         self.assertEqual(len(self.csv.read_text().splitlines()), 2)
         self.csv.unlink()
         sidecar_path(path).write_text("manual")
         self.assertEqual(self.tag(), 0)
-        self.assertIn(str(path), self.csv.read_text())
         self.assertEqual(sidecar_path(path).read_text(), "manual")
         self.assertEqual(web.images_with_tag("manual", self.csv, self.src), ["main.png"])
         sidecar_path(path).unlink()
         self.assertEqual(self.tag("--no-txt"), 0)
+        self.assertFalse(sidecar_path(path).exists())
+        self.assertIn(str(path), self.csv.read_text())
+        with patch.object(tag_folder, "tag_images", side_effect=AssertionError("already tagged")):
+            self.assertEqual(self.tag("--no-txt"), 0)
         self.assertEqual(web.read_info(path.name, root=self.src, csv=self.csv)["text"], "test")
 
     def test_bad_image_returns_failure(self):
