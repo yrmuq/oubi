@@ -95,7 +95,7 @@ The container uses CPU inference by default. On Linux x86_64 with compatible har
 
 Manual releases increase the major version for breaking changes, the minor version for compatible features, and the patch version for fixes alone. Eligible weekly dependency and security updates also increase the patch version. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
 
-Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency and security changes. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
+Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency changes and available Ubuntu upgrades in the published Oubi and TPM images on both architectures. Package upgrades alone can trigger a patch release. [Check Ubuntu updates](https://github.com/yrmuq/oubi/actions/workflows/ubuntu.yml) previews upgrades without publishing. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
 
 ### Docker / Self-Hosting
 

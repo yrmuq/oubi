@@ -35,6 +35,7 @@ commands:
   test: sh scripts/check-image.sh
 docker:
   license: GPL-3.0-only
+  refresh_input: dependencies/os-refresh.txt
   variants:
     default: Dockerfile
     tpm: tpm/Dockerfile

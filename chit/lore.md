@@ -1,5 +1,6 @@
 ## Required Behavior
 
+- Keep the Ubuntu refresh input mounted on the package upgrade step of both runtime images. Friday releases change its cache key only in the build checkout.
 - Reserve a distinct directory for each series, keep the most restrictive page rating and never overwrite existing pages.
 - Preserve moved sidecars in the source workspace when TXT export is off so a move to external storage cannot expose private tags.
 - Verify file contents when resuming vault removals because timestamps and sizes can survive replacement and inode numbers change on remount.

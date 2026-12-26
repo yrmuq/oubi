@@ -1,0 +1,17 @@
+name: Check Ubuntu updates
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: [.github/project.yml, .github/workflows/ubuntu.yml]
+permissions:
+  contents: read
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    uses: yrmuq/.github/.github/workflows/ubuntu.yml@main
+    with:
+      arch: ${{ matrix.arch }}

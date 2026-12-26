@@ -30,6 +30,7 @@ jobs:
       pull-requests: read
       packages: write
     with:
+      ubuntu_updates: true
       bump: ${{ github.event_name == 'schedule' && 'patch' || inputs.bump }}
       fixes_only: ${{ inputs.fixes_only || false }}
     secrets:
