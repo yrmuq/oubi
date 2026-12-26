@@ -11,22 +11,23 @@
 ---
 
 > [!NOTE]
-> Oubi is in active development. Behavior can change, bugs may occur, and saved settings or indexes can become outdated. Use the recount button to refresh the folder and tag index after edits made outside Oubi.
+> Oubi is in active development. Bugs and changes to saved settings are possible. If you edit files outside Oubi, use **Recount images** to refresh the folder and tag index.
+
+> [!WARNING]
+> The Oubi image includes Cryptomator CLI for encrypted libraries, even when vault support is disabled. See [License & Attribution](#license--attribution) for its separate license and source.
 
 ---
 
-`oubi` tags anime images with [PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) and sorts them by series, rating, character, and selected genres. The self-hosted web interface runs in a CPU container. Tagging and sorting are separate steps, so you can sort again using saved tags.
+`oubi` tags anime images with [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) and sorts them by series, rating, character, and genre. The self-hosted web interface uses Python's `http.server`. It saves tags separately from sorting rules so you can reorganize a library without running the model again.
 
-<p align="center">
-  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
-</p>
+<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
 
 ---
 
 ## Features
 
-- Select source folders, identify images, and preview saved tags in the browser.
-- Tag JPEG, PNG, WebP, BMP, GIF, and JPEG XL images. Identify and scheduled jobs skip images with an existing sidecar such as `tags/photo.jpg.txt`, even when the image is missing from `tags.csv`. Sorting still needs categorized CSV entries. Set `OUBI_FORCE=1` to retag selected images and replace their TXT files.
+- Tag images locally on the CPU or a supported GPU. After the first model download, you can work offline.
+- Process JPEG, PNG, WebP, BMP, GIF, and JPEG XL images manually or on a schedule.
 - Find visually similar images across selected folders with Duplicates. Compare pairs side by side, keep either copy, delete both, or mark the pair as different.
 - Plan a sort from `tags.csv`, then copy or move images. Numbered pages stay in their series and original art can be sorted by configured genres.
 - Open a Cryptomator vault and choose whether sorted images stay inside it or go to the usual output folder.
@@ -44,7 +45,7 @@
 | Tile size and order | Resize tiles with the slider. Folders always come first, with untagged images first among the files by default. The order button switches between this order and name order. Both modes compare names by symbols, numbers, then letters. |
 | Image tile | Click to open the image in the preview. Press and hold, right-click, or press Shift+F10 on a focused tile to open its delete action. Confirm the file name before deleting. |
 | Trash icon on the preview | Confirm permanent removal of the current image and add it to the deletion queue. |
-| Recount icon | Rescan the active workspace. Use it to refresh the vault index after changes made outside Oubi. |
+| `Recount images` | Rescan the active workspace. |
 | Queue | Show pending removals from the preview, image tiles, and Duplicates. The counter shows active operations and the red exclamation mark indicates an error. |
 | Duplicate previews | Scroll over either image to zoom both and drag either zoomed image to move both. Click to open the full-screen comparison with the same controls. |
 | Preview mode icon | Switch between the gallery of selected folders and the latest tagging result. Starting a job opens the work view. |
@@ -52,7 +53,8 @@
 | `Tagging device` | Choose CPU, AMD, or NVIDIA. Oubi selects an available installed GPU when the page opens. |
 | `Install` / `Uninstall` | Install or remove components for the selected GPU. Confirm with `y` or cancel with `n` in the terminal. Shared CUDA packages stay available while another configured card uses them. |
 | `Gallery` / `Duplicates` / `Sorting` | Start in Gallery on first use, then cycle through Duplicates and Sorting. Gallery hides sorting controls and badges. Returning to Sorting clears the active filters. |
-| Default panel layout | Find tag search and active filters under the preview. Genre tags in Sorting and favorites in Gallery appear under the current image's tags. |
+| Panel borders | Drag a divider to resize adjacent panels. Oubi saves the layout for the next visit. |
+| Language and theme | Choose a language or follow the browser. Cycle through Light, Dark and Auto to set the theme or follow the system. |
 | `Import` / `Export` | Transfer favorites from the active library or the panel layout as JSON. Import merges favorites and replaces the panel layout. |
 | Hold an image tag | Add or remove the tag from favorites. The Gallery groups saved tags by character or event. |
 | `Sort` | Copy the selected folders' tagged images into their destinations. Set `OUBI_MOVE=1` to move them. Allow space for a full copy before removal. If interrupted before removal, originals and completed copies can coexist. Each series gets a unique directory and the highest rating of its pages. |
@@ -62,12 +64,15 @@
 | `Sort destination` | With the vault open, choose the destination for both sorting and its plan. |
 | `Sort plan` | Show destination paths before copying or moving. A plan may write `unknown_genders.txt`. |
 | `+` / `−` | Add a genre field or remove the last one, keeping at least one field available. |
+| `OUBI_FORCE=1` | Retag selected images and replace their TXT files when TXT export is enabled. |
 | `OUBI_NO_TXT=1` | Skip writing tag sidecars. Resume from the CSV alone. |
 | `OUBI_NSFW_FROM` | Use `q` to include `rating:q` and `rating:e`, or `e` to include only `rating:e`. |
 | `OUBI_COPY_TXT=1` | Include tag sidecars at the destination. With export off, a move archives the sidecars under `moved-tags/` beside the source CSV. |
 | `OUBI_BATCH_SIZE` | Set the number of images in a model pass. The CPU default is `1`. |
 | `OUBI_MODEL` | Use a Hugging Face model ID or a model directory visible to the container. Oubi checks the current Hub revision and falls back to the last complete cached revision when offline. |
 | `OUBI_GENRE_1`–`OUBI_GENRE_20` | Set initial genre tags in order. A saved genre list in the web interface takes precedence. |
+
+**Identify** and scheduled jobs skip images with an existing sidecar such as `tags/photo.jpg.txt`, even when the image is missing from `tags.csv`. Sorting still needs categorized CSV entries.
 
 Put optional gender overrides in `genders.csv` under the data directory as headerless rows like `hatsune_miku,f`. Copy entries from `unknown_genders.txt` into that file, add `f` or `m`, then sort again.
 
@@ -88,7 +93,7 @@ The container uses CPU inference by default. On Linux x86_64 with compatible har
 
 ### Release Scheme
 
-Breaking releases increment the major version. Feature releases use `X.Y.0`. Manual fixes can increment the patch version. Weekly automated dependency and security patch releases use `X.Y.Z` with `Z > 0`. Both publish stable images. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
+Manual releases increase the major version for breaking changes, the minor version for compatible features, and the patch version for fixes alone. Eligible weekly dependency and security updates also increase the patch version. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
 
 Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency and security changes. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
 
@@ -96,11 +101,15 @@ Renovate targets `main`. Trivy checks the repository and both images on Fridays 
 
 Put the [Compose file](docker-compose.yml) and [environment example](docs/examples/.env) in the same folder. For a new installation copy the example to `.env` and fill in the paths, `LOCATION`, `PUID` and `PGID`. On upgrade keep the existing `.env`, Compose project name, bind mounts and named volumes. Keep the same host and TPM keys for scheduled vault jobs.
 
-With `APP_TAG` unset, `docker compose pull` followed by `docker compose up -d` follows stable releases including major upgrades. Set `APP_TAG` to a published tag including its `v` prefix to pin both images. Use the Compose files from the same release. Through v0.8.0 the TPM image used the `oubi:tpm-*` tags. Switch to the new overlay when the matching `ghcr.io/yrmuq/oubi-tpm` stable image is published.
+The main service uses `ghcr.io/yrmuq/oubi:${APP_TAG:-latest}`. Leave `APP_TAG` unset to follow stable releases, including major upgrades. To pin both images, set `APP_TAG` in `.env` to a published tag including its `v` prefix. Use the Compose files from that release.
+
+If you used `oubi:tpm-*` through v0.8.0, replace the old override with the [TPM Compose override](docker-compose.tpm.yml) from the release you are installing. It pulls `ghcr.io/yrmuq/oubi-tpm:${APP_TAG:-latest}`. Follow the [scheduled job instructions](#scheduled-jobs) to update both services together.
 
 Create the host directories for `/data`, `/cache`, and `/output`, and give your configured container user write access. The user also needs write access to the source folder when writing sidecars or moving originals.
 
-Run these commands for installation and updates.
+Before an update, finish active jobs, empty the deletion queue, close the vault and back up your data and vault.
+
+To install or update the standard service, run these commands in the Compose directory. If you use an override, include the same files in both commands as shown below for your setup.
 
 ```bash
 docker compose pull
@@ -111,9 +120,7 @@ Open `http://YOUR_SERVER:8080`, choose source folders, and use `Identify`, `Sort
 
 The web interface has no built-in login. Keep it on a trusted network and use authenticated HTTPS for remote access.
 
-When updating from an older release, finish active jobs, empty the deletion queue and close the vault first. Keep a backup of your data and vault. On the first Identify run Oubi keeps the last CSV row for each path. Run duplicate search again to rebuild vault comparisons using content hashes. Existing GPU environments and model files remain in their volumes. If the new image requires a different Python or GPU build, use Install for the selected device. Allow one online startup to record the complete model revision for offline use.
-
-Oubi writes tag sidecars, skips completed images, copies sorted images, and uses the `q` NSFW cutoff by default. Add a tagging or sorting override under `environment` in the Compose file only when you want to change that behavior.
+Oubi writes tag sidecars, copies sorted images, and uses the `q` NSFW cutoff by default. Add a tagging or sorting override under `environment` in the Compose file only when you want to change that behavior.
 
 | Container Path | Purpose |
 | :--- | :--- |
@@ -122,6 +129,12 @@ Oubi writes tag sidecars, skips completed images, copies sorted images, and uses
 | `/data` | Saved tags, sorting history, gender overrides, web settings, and downloaded GPU environments. |
 | `/cache` | Downloaded model weights, kept across image updates. |
 | `/var/lib/oubi-tpm` | Host key in the optional TPM service volume. |
+
+#### Updating persistent data
+
+- **Model weights** stay in `/cache`. Allow one online startup to record a complete model revision for offline use.
+- **GPU packages** stay in `/data`. If an update requires a different Python or GPU build, select the device and click **Install**.
+- **Saved tags and comparisons** survive image updates. On the first **Identify** run after upgrading, Oubi keeps the last CSV row for each path. Run **Duplicates** again to rebuild older vault comparisons using content hashes.
 
 #### AMD GPU tagging
 
@@ -226,7 +239,7 @@ Locking Cryptomator waits for the active duplicate removal to finish and pauses 
 
 ## License & Attribution
 
-The scripts and `Dockerfile` in this repository are licensed under `GPL-3.0-only`. See [LICENSE](LICENSE).
+The scripts and `Dockerfile` in this repository are licensed under [`GPL-3.0-only`](LICENSE).
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
