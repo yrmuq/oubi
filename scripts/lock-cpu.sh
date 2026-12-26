@@ -4,6 +4,7 @@ set -eu
 python_version=$(sh scripts/python-base.sh version)
 
 if [ "$#" -gt 1 ]; then
+    echo "OUBI-DOCKER-022: Expected at most one CPU constraints file." >&2
     exit 2
 fi
 if [ "$#" -eq 1 ]; then

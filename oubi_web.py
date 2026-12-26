@@ -1130,7 +1130,7 @@ class App:
                 try:
                     catalog.add_missing_root_images(workspace)
                 except (OSError, sqlite3.Error, AttributeError) as error:
-                    self.note(text(208) + " " + str(error))
+                    self.note(error_text(208) + " " + str(error))
             else:
                 catalog.db.close()
 
@@ -1698,14 +1698,14 @@ class App:
                 self.close_catalog()
                 with self.lock:
                     self._invalidate_folders()
-                self.note(text(208))
+                self.note(error_text(208))
         return cleanup_pending, thumbnail_errors
 
     def _save_catalog(self, catalog):
         try:
             catalog.save()
         except (OSError, sqlite3.Error, AttributeError) as error:
-            self.note(text(208) + " " + str(error))
+            self.note(error_text(208) + " " + str(error))
 
     def _refresh_index(self, catalog):
         with self.index_guard:
@@ -1786,7 +1786,7 @@ class App:
                         try:
                             self.thumbnails.prune(catalog.paths())
                         except OSError:
-                            self.note(text(209))
+                            self.note(error_text(209))
                         self._save_catalog(catalog)
                         self.close_catalog()
                         self.catalog = catalog
@@ -1897,7 +1897,7 @@ class App:
                                                       progress=progress, before_move=before_move)
             report.update(moved=len(moved), skipped=skipped)
             if cleanup_pending:
-                report["warning"] = text(403, language=language)
+                report["warning"] = error_text(403, language=language)
             duplicate_path = Path(workspace.data or Path(workspace.csv).parent) / DATABASE_NAME
             if moved and (self.duplicate_store is not None or duplicate_path.is_file()):
                 root = Path(workspace.images).resolve()
@@ -1905,14 +1905,14 @@ class App:
                 with store.lock:
                     store.remove(*(image.relative_to(root).as_posix() for image in moved))
         except InterruptedError:
-            report["error"] = text(81, language=language)
+            report["error"] = error_text(81, language=language)
             result = -15
         except MigrationError as error:
             report["error"] = f"[{error.code}] " + text(error.code, language=language, **error.values)
             result = 1
         except (OSError, ValueError, csv.Error, sqlite3.Error, DuplicateError) as error:
             if report["moved"]:
-                report["warning"] = text(404, error=str(error), language=language)
+                report["warning"] = error_text(404, error=str(error), language=language)
             else:
                 report["error"] = "[402] " + text(402, error=str(error), language=language)
                 result = 1
@@ -2099,7 +2099,7 @@ class App:
                     with self.index_guard:
                         if self.catalog is catalog:
                             self.close_catalog()
-                    self.note(text(208, language=language))
+                    self.note(error_text(208, language=language))
             with self.lock:
                 self.job_result = code
                 self.job_running = False
@@ -2111,9 +2111,9 @@ class App:
             if code == 0:
                 self.note(text(80, language=language))
             elif code < 0:
-                self.note(text(81, language=language))
+                self.note(error_text(81, language=language))
             else:
-                self.note(text(82, code=code, language=language))
+                self.note(error_text(82, code=code, language=language))
 
     def _run_duplicates(self, folders, language):
         last_report = 0
@@ -2138,7 +2138,7 @@ class App:
             count = scan_duplicates(self.duplicate_results(), self.paths, folders, lambda: self.cancel_requested,
                                     progress, report_error)
             code = -15 if count is None else 0
-            message = text(81 if count is None else 275, language=language, count=count)
+            message = error_text(81, language=language) if count is None else text(275, language=language, count=count)
             self.note(message)
             with self.lock:
                 self.step = message

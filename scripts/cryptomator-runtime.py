@@ -53,7 +53,7 @@ def update(lock):
                     raise
                 checksum = hashlib.sha256(fetch(url)).hexdigest()
             if not re.fullmatch(r"[a-f0-9]{64}", checksum):
-                raise ValueError(f"Invalid Maven checksum for {name} {version}")
+                raise ValueError(f"OUBI-DOCKER-007: Invalid Maven checksum for {name} {version}")
             entries.append({"group": group, "name": name, "version": version, "sha256": checksum})
     if lock.is_file():
         managed = {(entry["group"], entry["name"]): entry for entry in entries}
@@ -82,7 +82,7 @@ def install(lock, application):
         name, version = entry["name"], entry["version"]
         installed = sorted(modules.glob(f"{name}-[0-9]*.jar"))
         if len(installed) > 1:
-            raise ValueError(f"Multiple bundled versions of {name}")
+            raise ValueError(f"OUBI-DOCKER-008: Multiple bundled versions of {name}")
         if not installed:
             continue
         bundled = installed[0].stem.removeprefix(name + "-")
@@ -90,7 +90,7 @@ def install(lock, application):
             continue
         content = fetch(jar_url(entry["group"], name, version))
         if hashlib.sha256(content).hexdigest() != entry["sha256"]:
-            raise ValueError(f"Maven checksum mismatch for {name} {version}")
+            raise ValueError(f"OUBI-DOCKER-009: Maven checksum mismatch for {name} {version}")
         (modules / f"{name}-{version}.jar").write_bytes(content)
         installed[0].unlink()
 
@@ -106,7 +106,7 @@ def main():
     elif args.application is not None:
         install(args.lock, args.application)
     else:
-        parser.error("install requires the Cryptomator CLI directory")
+        parser.error("OUBI-DOCKER-010: install requires the Cryptomator CLI directory")
 
 
 if __name__ == "__main__":

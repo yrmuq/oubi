@@ -12,5 +12,5 @@ case "$VARIANT" in
           -t oubi-client:test -f tpm/Dockerfile .
         sh scripts/smoke-tpm.sh "$IMAGE" oubi-client:test
         ;;
-    *) exit 1 ;;
+    *) echo "OUBI-DOCKER-021: No image checks for variant $VARIANT." >&2; exit 1 ;;
 esac

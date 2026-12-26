@@ -15,7 +15,7 @@
 - [oubi_gpu.py](../oubi_gpu.py) manages optional Python environments, installation progress, and GPU smoke tests. [oubi_rocm.py](../oubi_rocm.py) detects AMD architectures through Linux KFD and selects ROCm packages. [oubi_nvidia.py](../oubi_nvidia.py) lists NVIDIA cards through `nvidia-smi` and selects CUDA packages by compute capability and driver.
 - [tag_folder.py](../tag_folder.py) downloads and caches PixAI Tagger through Hugging Face Hub, runs inference through Transformers and PyTorch, and writes `tags.csv` and optional `.txt` sidecars.
 - [sort_images.py](../sort_images.py) reads `tags.csv` and optional `genders.csv`, groups series, chooses genre and character destinations, and plans, copies, or moves images. It does not load the tagger.
-- [languages/](../languages/) provides the English and Russian catalogs. `oubi_web.py` loads and validates the catalogs for the browser. Both CLI scripts use its `text` function for log messages.
+- [languages/](../languages/) provides the English and Russian catalogs. `oubi_web.py` loads and validates the catalogs for the browser. The web interface and CLI scripts share message IDs. [The error catalog](../docs/errors.md) maps them and the Docker, startup and TPM diagnostics to their causes.
 
 ## Deployment and packaging
 
@@ -29,4 +29,4 @@
 
 ## Tests
 
-- [tests/](../tests/) covers application behavior, upgrades and recovery. Run [check.sh](../scripts/check.sh) locally. The TPM build also runs [check.sh](../tpm/check.sh) against swtpm.
+- [tests/](../tests/) covers application behavior, upgrades and recovery. [Packaging tests](../tests/test_packaging.py) compare the CPU locks to the selected wheels and shared constraints, check the error catalog and exercise Cryptomator download failures. Run [check.sh](../scripts/check.sh) locally. The TPM build also runs [check.sh](../tpm/check.sh) against swtpm.

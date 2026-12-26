@@ -180,10 +180,64 @@
 | `431` | Could not save genres. Retry before sorting. |
 | `432` | Cannot verify the preview file revision. |
 | `433` | Could not load folder contents. Refresh the folder. |
+| `434` | Hugging Face did not return a valid model revision. |
 | `OUBI-DOCKER-001` | Unsupported architecture. |
 | `OUBI-DOCKER-002` | Cryptomator has no signed {architecture} archive |
 | `OUBI-DOCKER-003` | Unexpected Cryptomator signing fingerprint |
 | `OUBI-DOCKER-004` | Cryptomator archive failed its SHA-256 check |
+| `OUBI-DOCKER-005` | Invalid Cryptomator release tag: {tag} |
+| `OUBI-DOCKER-006` | download requires a destination and architecture |
+| `OUBI-DOCKER-007` | Invalid Maven checksum for {name} {version} |
+| `OUBI-DOCKER-008` | Multiple bundled versions of {name} |
+| `OUBI-DOCKER-009` | Maven checksum mismatch for {name} {version} |
+| `OUBI-DOCKER-010` | install requires the Cryptomator CLI directory |
+| `OUBI-DOCKER-011` | The candidate dropped a supported GPU architecture |
+| `OUBI-DOCKER-012` | Expected both wheel versions from {channel} |
+| `OUBI-DOCKER-013` | Unexpectedly large ROCm metadata archive |
+| `OUBI-DOCKER-014` | The locked ROCm metadata archive changed upstream |
+| `OUBI-DOCKER-015` | ROCm {tag} did not resolve for all supported devices |
+| `OUBI-DOCKER-016` | CUDA {channel} did not resolve |
+| `OUBI-DOCKER-017` | Expected compatible stable CPU wheels for torch and torchvision |
+| `OUBI-DOCKER-018` | Missing {name} pin in {requirements} |
+| `OUBI-DOCKER-019` | Expected one {name} pin in {requirements} |
+| `OUBI-DOCKER-020` | Dockerfile must declare PYTHON_VERSION as major.minor. |
+| `OUBI-DOCKER-021` | No image checks for variant $VARIANT. |
+| `OUBI-DOCKER-022` | Expected at most one CPU constraints file. |
+| `OUBI-DOCKER-023` | Expected image or version as the Python base query. |
+| `OUBI-SMOKE-001` | Oubi did not start with a ready local model |
+| `OUBI-SMOKE-002` | ROCm devices are visible in the CPU container. |
+| `OUBI-SMOKE-003` | Unexpected ROCm packages in a fresh data volume. |
+| `OUBI-SMOKE-004` | The ROCm installer is busy at startup. |
+| `OUBI-SMOKE-005` | NVIDIA devices are visible in the CPU container. |
+| `OUBI-SMOKE-006` | Unexpected NVIDIA packages in a fresh data volume. |
+| `OUBI-SMOKE-007` | The NVIDIA installer is busy at startup. |
+| `OUBI-SMOKE-008` | Vault controls are active without a vault. |
+| `OUBI-SMOKE-009` | Cryptomator has no Linux FUSE provider. |
+| `OUBI-SMOKE-010` | The credentials tool lacks TPM 2.0 support. |
+| `OUBI-SMOKE-011` | The initial schedule state is incorrect. |
+| `OUBI-SMOKE-012` | The vault mount parent has unexpected permissions. |
+| `OUBI-SMOKE-013` | The English page has the wrong language. |
+| `OUBI-SMOKE-014` | The Identify button is missing. |
+| `OUBI-SMOKE-015` | The page has no Oubi icon link. |
+| `OUBI-SMOKE-016` | The SVG icon has the wrong content type. |
+| `OUBI-SMOKE-017` | The icon response contains no SVG. |
+| `OUBI-SMOKE-018` | The web manifest has the wrong content type. |
+| `OUBI-SMOKE-019` | A shortcut icon has the wrong content type. |
+| `OUBI-SMOKE-020` | A shortcut icon has an invalid PNG header. |
+| `OUBI-SMOKE-021` | The SQLite snapshot lost the saved image path. |
+| `OUBI-SMOKE-022` | SQLite JSON queries returned an unexpected result. |
+| `OUBI-SMOKE-023` | The PNG thumbnail has the wrong format or size. |
+| `OUBI-SMOKE-024` | The tagger missed an uppercase JPEG XL extension. |
+| `OUBI-SMOKE-025` | The JPEG XL decoder changed the source pixel. |
+| `OUBI-SMOKE-026` | The JPEG XL thumbnail has the wrong format or size. |
+| `OUBI-SMOKE-027` | The JPEG XL thumbnail lost transparency. |
+| `OUBI-SMOKE-028` | The browser fallback has the wrong format or size. |
+| `OUBI-SMOKE-029` | The browser fallback changed the JPEG XL pixel. |
+| `OUBI-SMOKE-030` | The duplicate detector missed a resized JPEG copy. |
+| `OUBI-SMOKE-031` | CPU image loaded CUDA |
+| `OUBI-SMOKE-032` | The TPM service did not create its socket. |
+| `OUBI-SMOKE-033` | The TPM service returned an unexpected probe response. |
+| `OUBI-SMOKE-034` | The TPM service replied to an unauthorized user. |
 | `OUBI-TPM-001` | OUBI_TPM_UID must be the numeric UID of Oubi |
 | `OUBI-TPM-002` | read host machine ID: {error} |
 | `OUBI-TPM-003` | host /etc/machine-id must contain a valid machine ID |

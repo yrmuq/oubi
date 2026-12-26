@@ -924,7 +924,7 @@ async function loadSchedules() {
     const data = await response.json();
     if (revision !== scheduleRevision || !scheduleDialog.open) return;
     if (!response.ok) {
-      if (scheduleError.hidden) showScheduleError(data.error || t(363));
+      if (scheduleError.hidden) showScheduleError(data.error || errorText(363));
       return;
     }
     const sameControls = JSON.stringify(data, (key, value) => key === "progress" ? undefined : value) ===
@@ -933,7 +933,7 @@ async function loadSchedules() {
     if (sameControls) renderScheduleProgress();
     else renderSchedules();
   } catch {
-    if (scheduleDialog.open && revision === scheduleRevision && scheduleError.hidden) showScheduleError(t(363));
+    if (scheduleDialog.open && revision === scheduleRevision && scheduleError.hidden) showScheduleError(errorText(363));
   } finally {
     readingSchedules = false;
   }
@@ -1555,7 +1555,7 @@ async function chooseMigrationFolder(input, path) {
     const data = await workspaceData("/api/migration/folders?folder=" + encodeURIComponent(path),
                                      AbortSignal.timeout(galleryTimeoutMs), {trackMutations: false});
     if (scope !== vaultScope || !migrationDialog.open || input.options[0] !== current) return;
-    if (!Array.isArray(data?.children)) throw new Error(t(406));
+    if (!Array.isArray(data?.children)) throw new Error(errorText(406));
     for (const child of data.children) input.add(new Option("  " + child.split("/").at(-1), child));
     input.dataset.ready = "true";
   } catch {
@@ -1663,7 +1663,7 @@ function useVault(scope, folder) {
   wasBusy = false;
   renderPreviewMode();
   selectFolderLocation(scope ? folder || "" : "");
-  showNotice(scope && folder === null ? t(257) : "");
+  showNotice(scope && folder === null ? errorText(257) : "");
   sortTarget.value = "vault";
   document.getElementById("step").textContent = "";
   document.getElementById("detail").textContent = "";
@@ -1692,7 +1692,7 @@ async function changeVault(action, password) {
     const data = await response.json();
     if (!response.ok) {
       if (action === "unlock") {
-        vaultError.textContent = data.error || t(169);
+        vaultError.textContent = data.error || errorText(169);
         vaultError.hidden = false;
       } else {
         showNotice(data.error || errorText(170));
@@ -1704,7 +1704,7 @@ async function changeVault(action, password) {
     useVault(data.scope, data.folder);
   } catch {
     if (action === "unlock") {
-      vaultError.textContent = t(250);
+      vaultError.textContent = errorText(250);
       vaultError.hidden = false;
     } else {
       showNotice(errorText(170));
@@ -2137,7 +2137,7 @@ async function openTileDeletion() {
   if (deleteTarget !== target || !deleteDialog.open) return;
   target.revision = data?.revision;
   if (!target.revision) {
-    deleteError.textContent = t(187);
+    deleteError.textContent = errorText(187);
     deleteError.hidden = false;
   }
   renderDeleteControls();
@@ -2170,7 +2170,7 @@ async function confirmDelete() {
     });
     const data = await response.json();
     if (!response.ok) {
-      deleteError.textContent = data.error || t(186);
+      deleteError.textContent = data.error || errorText(186);
       deleteError.hidden = false;
       return;
     }
@@ -2185,7 +2185,7 @@ async function confirmDelete() {
       tick();
     }
   } catch {
-    deleteError.textContent = t(186);
+    deleteError.textContent = errorText(186);
     deleteError.hidden = false;
   } finally {
     deleteBusy = false;
@@ -2367,10 +2367,10 @@ function showRocm() {
   deviceInput.options[1].disabled = !name;
   deviceInput.options[1].title = t(visible ? 118 : 113);
   let message;
-  if (!arch) message = t(detected.length ? 115 : 114);
-  else if (!matches) message = t(116);
+  if (!arch) message = errorText(detected.length ? 115 : 114);
+  else if (!matches) message = errorText(116);
   else if (name) message = t(124).replace("{gpu}", name).replace("{arch}", arch);
-  else if (install.arch === arch && install.state === "error") message = t(install.error);
+  else if (install.arch === arch && install.state === "error") message = errorText(install.error);
   else message = t(125).replace("{gpu}", gpus[arch] || arch);
   rocmArch.title = rocmInstall.title = message;
   if (name) deviceInput.options[1].title = message;
@@ -2405,13 +2405,13 @@ function showNvidia() {
   nvidiaInstall.setAttribute("aria-label", name ? t(229) + " NVIDIA" : t(135));
   deviceInput.options[2].disabled = !name;
   let message;
-  if (!gpu) message = t(130);
-  else if (!gpu.build) message = t(134);
+  if (!gpu) message = errorText(130);
+  else if (!gpu.build) message = errorText(134);
   else if (name) message = t(138).replace("{gpu}", name).replace("{build}", gpu.build);
-  else if (install.gpu === uuid && install.state === "error") message = t(install.error);
+  else if (install.gpu === uuid && install.state === "error") message = errorText(install.error);
   else message = t(137).replace("{gpu}", gpu.name).replace("{build}", gpu.build);
   nvidiaCard.title = nvidiaInstall.title = message;
-  deviceInput.options[2].title = name ? message : t(gpu?.build ? 132 : gpu ? 134 : 130);
+  deviceInput.options[2].title = name ? message : gpu?.build ? t(132) : errorText(gpu ? 134 : 130);
   return Boolean(name);
 }
 
@@ -2465,7 +2465,7 @@ terminalEntry.onsubmit = async event => {
   if (!gpuPrompt || sendingGpuRequest) return;
   const answer = terminalInput.value.trim().toLowerCase();
   if (answer !== "y" && answer !== "n") {
-    terminalInput.setCustomValidity(t(144));
+    terminalInput.setCustomValidity(errorText(144));
     terminalInput.reportValidity();
     return;
   }
@@ -2717,7 +2717,7 @@ function storeLayout(data, importing = false) {
       });
       const saved = await response.json();
       if (!response.ok) {
-        showNotice(saved.error || t(92));
+        showNotice(saved.error || errorText(92));
         return false;
       }
       if (importing && layoutWrites === write) {
@@ -2726,7 +2726,7 @@ function storeLayout(data, importing = false) {
       }
       return true;
     } catch {
-      showNotice(t(92));
+      showNotice(errorText(92));
       return false;
     }
   });
@@ -3606,7 +3606,7 @@ migrationForm.onsubmit = async event => {
     showMigrationReport({id: data.id, running: true});
     tick();
   } catch (error) {
-    showScheduleError(error.message || t(407), migrationMessage);
+    showScheduleError(error.message || errorText(407), migrationMessage);
   } finally {
     migrationSending = false;
     updateMigrationSubmit();
