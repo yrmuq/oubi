@@ -15,6 +15,7 @@ from tag_folder import (
     chunked,
     find_pending_images,
     format_bytes,
+    list_model_files,
     load_tagger,
     model_status_line,
     progress_line,
@@ -76,6 +77,15 @@ class TagBatchTests(unittest.TestCase):
                 ("checking", 0, 2), ("checking", 1, 2), ("checking", 2, 2),
             ])
 
+    def test_invalid_revision_and_batch_size_have_stable_error_codes(self):
+        hub = Mock()
+        hub.HfApi.return_value.model_info.return_value.sha = "not-a-revision"
+        with patch.dict(sys.modules, {"huggingface_hub": hub}):
+            with self.assertRaisesRegex(ValueError, r"^\[434\]"):
+                list_model_files("example/model")
+        with self.assertRaisesRegex(ValueError, r"^\[61\]"):
+            list(chunked([], 0))
+
     def test_chunked_splits_the_tail(self):
         self.assertEqual(list(chunked([1, 2, 3, 4, 5], 2)), [[1, 2], [3, 4], [5]])
 
@@ -102,7 +112,9 @@ class TagBatchTests(unittest.TestCase):
             def __call__(self, image):
                 return {"results": {"general": {"solo": 0.5}}}
 
-        results = tag_images(Tagger(), ["a", "b"])
+        with patch("sys.stderr") as stderr:
+            results = tag_images(Tagger(), ["a", "b"])
+        self.assertTrue(stderr.write.call_args_list[0].args[0].startswith("[40] "))
         self.assertEqual(results, [{"general": {"solo": 0.5}}, {"general": {"solo": 0.5}}])
 
     def test_blank_gfx_override_is_removed(self):

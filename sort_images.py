@@ -380,7 +380,7 @@ def sort_files(args, record):
             print(say(74, index=index, total=len(work)), flush=True)
         src = Path(r["file"])
         if not src.exists():
-            stats[say(77)] += 1
+            stats["[77] " + say(77)] += 1
             continue
         planned = series.get(r["file"])
         if planned:
@@ -491,7 +491,7 @@ def sort_files(args, record):
         try:
             if delete_source_images(root, files, index=args.csv, sorted_list=args.sorted_list,
                                     excluded=args.exclude, before_commit=validate_copies):
-                print(say(189), file=sys.stderr)
+                print("[189] " + say(189), file=sys.stderr)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     print(say(75, stats=dict(stats)))

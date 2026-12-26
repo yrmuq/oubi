@@ -52,14 +52,14 @@ url = {json.dumps(index)}
                    "--only-binary=:all:", "--no-header", "--no-annotate", "--no-strip-extras"]
         result = subprocess.run(command, text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if "does not have an extra" in result.stderr:
-        raise ValueError("The candidate dropped a supported GPU architecture")
+        raise ValueError("OUBI-DOCKER-011: The candidate dropped a supported GPU architecture")
     wheels = {}
     for line in result.stdout.splitlines():
         match = WHEEL_LINE.fullmatch(re.sub(r"\[[^\]]+\]", "", line))
         if match and match[3] == channel:
             wheels[match[1]] = match[2]
     if wheels.keys() != {"torch", "torchvision"}:
-        raise ValueError(f"Expected both wheel versions from {channel}")
+        raise ValueError(f"OUBI-DOCKER-012: Expected both wheel versions from {channel}")
     return wheels
 
 
@@ -90,17 +90,17 @@ def rocm(current):
         with urlopen(url, timeout=30) as response:
             archive = response.read(1024 * 1024 + 1)
             if len(archive) > 1024 * 1024:
-                raise ValueError("Unexpectedly large ROCm metadata archive")
+                raise ValueError("OUBI-DOCKER-013: Unexpectedly large ROCm metadata archive")
         sha = hashlib.sha256(archive).hexdigest()
         if tag == current["rocm"] and sha != current["sha256"]:
-            raise ValueError("The locked ROCm metadata archive changed upstream")
+            raise ValueError("OUBI-DOCKER-014: The locked ROCm metadata archive changed upstream")
         # A direct URL fixes the ROCm series while the resolver checks every supported extra.
         requirement = f"rocm[libraries,{extras}] @ {url}#sha256={sha}"
         try:
             wheels = resolve(AMD_INDEX, [f"torch[{extras}]>={current['torch']},<{int(current['torch'].split('.')[0]) + 1}",
                                          f"torchvision[{extras}]>={current['torchvision']},<{int(current['torchvision'].split('.')[0]) + 1}", requirement], channel)
         except (ValueError, subprocess.CalledProcessError) as error:
-            print(f"ROCm {tag} did not resolve for all supported devices: {getattr(error, 'stderr', '') or error}",
+            print(f"OUBI-DOCKER-015: ROCm {tag} did not resolve for all supported devices: {getattr(error, 'stderr', '') or error}",
                   file=sys.stderr)
             continue
         return {"rocm": tag, **wheels, "sha256": sha}
@@ -115,7 +115,7 @@ def main():
                                                 [f"{name}>={version},<{int(version.split('.')[0]) + 1}"
                                                  for name, version in current.items()], channel)
         except (ValueError, subprocess.CalledProcessError) as error:
-            print(f"{channel} did not resolve: {getattr(error, 'stderr', '') or error}", file=sys.stderr)
+            print(f"OUBI-DOCKER-016: CUDA {channel} did not resolve: {getattr(error, 'stderr', '') or error}", file=sys.stderr)
             updated["nvidia"][channel] = current
     if updated != GPU_WHEELS:
         (DEPENDENCIES / "gpu.json").write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")

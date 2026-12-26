@@ -18,11 +18,15 @@ VERSION = re.compile(r"v?(\d+\.\d+\.\d+)")
 ARCHITECTURES = {"amd64": "x64", "arm64": "aarch64"}
 
 
-def asset_url(tag, architecture):
+def version_number(tag):
     match = VERSION.fullmatch(tag)
     if not match:
-        raise ValueError(f"Invalid Cryptomator release tag: {tag}")
-    return f"{RELEASES}/{tag}/cryptomator-cli-{match[1]}-linux-{ARCHITECTURES[architecture]}.zip"
+        raise ValueError(f"OUBI-DOCKER-005: Invalid Cryptomator release tag: {tag}")
+    return match[1]
+
+
+def asset_url(tag, architecture):
+    return f"{RELEASES}/{tag}/cryptomator-cli-{version_number(tag)}-linux-{ARCHITECTURES[architecture]}.zip"
 
 
 def fetch(url, destination):
@@ -42,8 +46,8 @@ def update(lock, current):
     with urlopen(request, timeout=30) as response:
         release = json.load(response)
     tag = release["tag_name"]
-    previous = tuple(map(int, VERSION.fullmatch(current["version"])[1].split(".")))
-    available = tuple(map(int, VERSION.fullmatch(tag)[1].split(".")))
+    previous = tuple(map(int, version_number(current["version"]).split(".")))
+    available = tuple(map(int, version_number(tag).split(".")))
     if available <= previous or available[0] != previous[0]:
         return
     urls = {asset["browser_download_url"] for asset in release["assets"]}
@@ -85,7 +89,7 @@ def main():
         update(args.lock, current)
     else:
         if args.destination is None or args.architecture is None:
-            parser.error("download requires a destination and architecture")
+            parser.error("OUBI-DOCKER-006: download requires a destination and architecture")
         fetch(asset_url(current["version"], args.architecture), args.destination)
         if sha256(args.destination) != current["sha256"][args.architecture]:
             args.destination.unlink()

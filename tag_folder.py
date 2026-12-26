@@ -39,7 +39,7 @@ def apply_gfx_override():
 # ===== SPLIT PENDING FILES INTO BATCHES =====
 def chunked(items, size):
     if size < 1:
-        raise ValueError("batch size must be at least 1")
+        raise ValueError(failure(61))
     batch = []
     for item in items:
         batch.append(item)
@@ -74,11 +74,11 @@ def tag_images(tagger, images):
         raw = tagger.postprocess(tagger.forward(tagger.preprocess(images)))
         results = unwrap_results(raw)
     except Exception as error:
-        print(say(40, count=len(images), error=error), file=sys.stderr)
+        print(failure(40, count=len(images), error=error), file=sys.stderr)
         return [tag_or_error(tagger, image) for image in images]
     if len(results) != len(images):
         print(
-            say(41, got=len(results), expected=len(images)),
+            failure(41, got=len(results), expected=len(images)),
             file=sys.stderr,
         )
         return [tag_or_error(tagger, image) for image in images]
@@ -248,7 +248,7 @@ def list_model_files(repo_id):
 
     info = HfApi().model_info(repo_id, files_metadata=True)
     if not info.sha or not re.fullmatch(r"[0-9a-f]{40}", info.sha):
-        raise ValueError("Hugging Face did not return a model revision")
+        raise ValueError(failure(434))
     files = []
     for sibling in info.siblings:
         size = sibling.size

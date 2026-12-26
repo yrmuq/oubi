@@ -23,6 +23,7 @@ for attempt in 1 2 3 4 5; do
     sleep 1
 done
 if ! docker exec "$service" test -S /run/oubi-tpm/service.sock; then
+    echo "OUBI-SMOKE-032: The TPM service did not create its socket." >&2
     docker logs "$service" >&2
     exit 1
 fi
@@ -37,7 +38,7 @@ with socket.socket(socket.AF_UNIX) as connection:
     connection.connect("/run/oubi-tpm/service.sock")
     connection.sendall(b'{"operation":"ping"}')
     connection.shutdown(socket.SHUT_WR)
-    assert json.load(connection.makefile("rb")) == {"error": "unavailable"}
+    assert json.load(connection.makefile("rb")) == {"error": "unavailable"}, "OUBI-SMOKE-033: The TPM service returned an unexpected probe response."
 PY
 
 docker run --rm --network none --user 1001:1001 --entrypoint python3 \
@@ -50,7 +51,7 @@ with socket.socket(socket.AF_UNIX) as connection:
     try:
         connection.sendall(b'{"operation":"ping"}')
         connection.shutdown(socket.SHUT_WR)
-        assert connection.recv(512) == b""
+        assert connection.recv(512) == b"", "OUBI-SMOKE-034: The TPM service replied to an unauthorized user."
     except (BrokenPipeError, ConnectionResetError):
         pass
 PY
