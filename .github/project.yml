@@ -12,6 +12,7 @@ inputs:
   - tpm/go.sum
   - entrypoint.sh
   - requirements.txt
+  - dependencies/cpu-wheels.txt
   - dependencies/cpu-amd64.lock.txt
   - dependencies/cpu-arm64.lock.txt
   - dependencies/gpu.json
@@ -22,6 +23,8 @@ inputs:
   - dependencies/pip.txt
   - dependencies/default-model.txt
   - dependencies/os-refresh.txt
+  - scripts/cryptomator-cli.py
+  - scripts/cryptomator-runtime.py
   - scripts/check-image.sh
   - scripts/smoke-container.sh
   - scripts/smoke-tpm.sh

@@ -1,1 +1,52 @@
-{"extends":["github>yrmuq/.github"]}
+{
+  "extends": ["github>yrmuq/.github"],
+  "pip_requirements": {
+    "managerFilePatterns": ["/^dependencies\\/(cpu-(amd64\\.lock|arm64\\.lock|wheels)|jxl|pip|shared)\\.txt$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "jsonata",
+      "fileFormat": "json",
+      "managerFilePatterns": ["/^dependencies\\/cryptomator\\.json$/"],
+      "matchStrings": ["{'currentValue': version}"],
+      "depNameTemplate": "cryptomator/cli",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "jsonata",
+      "fileFormat": "json",
+      "managerFilePatterns": ["/^dependencies\\/cryptomator-runtime\\.json$/"],
+      "matchStrings": ["$.{'depName': group & ':' & name, 'currentValue': version}"],
+      "datasourceTemplate": "maven"
+    },
+    {
+      "customType": "jsonata",
+      "fileFormat": "json",
+      "managerFilePatterns": ["/^dependencies\\/gpu\\.json$/"],
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "pep440",
+      "matchStrings": [
+        "amd.{'depName': 'rocm', 'currentValue': rocm, 'registryUrl': 'https://stable.repo.amd.com/rocm/whl-next/'}",
+        "['torch','torchvision'].{'depName': $ & '-amd', 'packageName': $, 'currentValue': $lookup($$.amd, $), 'registryUrl': 'https://stable.repo.amd.com/rocm/whl-next/', 'extractVersion': '^(?<version>[0-9.]+)[+]rocm' & $replace($$.amd.rocm, '.', '[.]') & '$'}",
+        "$keys(nvidia).($channel := $; ['torch','torchvision'].{'depName': $ & '-' & $channel, 'packageName': $, 'currentValue': $lookup($lookup($$.nvidia, $channel), $), 'registryUrl': 'https://download.pytorch.org/whl/' & $channel & '/', 'extractVersion': '^(?<version>[0-9.]+)[+]' & $channel & '$'})"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["pip_requirements"],
+      "matchPackageNames": ["torch", "torchvision"],
+      "registryUrls": ["https://download.pytorch.org/whl/cpu/"],
+      "allowedVersions": "/[+]cpu$/",
+      "automerge": false,
+      "groupName": null
+    },
+    {
+      "description": "Review signed archives, matching checksums and hardware-specific wheel pairs together.",
+      "matchFileNames": ["dependencies/*.json"],
+      "automerge": false,
+      "groupName": null
+    }
+  ]
+}

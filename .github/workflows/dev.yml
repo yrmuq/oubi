@@ -16,17 +16,10 @@ on:
       - renovate.json
 
 permissions:
-  contents: read
+  actions: read
+  contents: write
   packages: write
 
 jobs:
   dev:
-    uses: yrmuq/.github/.github/workflows/docker.yml@main
-    permissions:
-      contents: read
-      packages: write
-    with:
-      mode: dev
-      source: ${{ github.sha }}
-      revision: main
-      version: dev
+    uses: yrmuq/.github/.github/workflows/docker-dev.yml@main

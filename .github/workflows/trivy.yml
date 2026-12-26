@@ -41,12 +41,11 @@ jobs:
       security-events: write
     uses: yrmuq/.github/.github/workflows/sarif.yml@main
   sarif_images:
-    if: github.event_name == 'schedule' && needs.images.result == 'success'
+    if: github.event_name == 'schedule' && always() && needs.images.outputs.matrix != ''
     needs: images
     strategy:
       matrix:
-        variant: [default, tpm]
-        arch: [amd64, arm64]
+        include: ${{ fromJSON(needs.images.outputs.matrix) }}
     permissions:
       contents: read
       actions: read
