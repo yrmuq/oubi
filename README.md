@@ -13,9 +13,6 @@
 > [!NOTE]
 > Oubi is in active development. Bugs and changes to saved settings are possible. If you edit files outside Oubi, use **Recount images** to refresh the folder and tag index.
 
-> [!WARNING]
-> The Oubi image includes Cryptomator CLI for encrypted libraries, even when vault support is disabled. See [License & Attribution](#license--attribution) for its separate license and source.
-
 ---
 
 `oubi` tags anime images with [PixAI Tagger](https://huggingface.co/pixai-labs/pixai-tagger-v1.0) and sorts them by series, rating, character, and genre. The self-hosted web interface uses Python's `http.server`. It saves tags separately from sorting rules so you can reorganize a library without running the model again.
@@ -51,7 +48,8 @@
 | Preview mode icon | Switch between the gallery of selected folders and the latest tagging result. Starting a job opens the work view. |
 | `Identify` | Show the live count of images found in the selected folders, then the progress of checking existing tags and tagging the remaining images. |
 | `Tagging device` | Choose CPU, AMD, or NVIDIA. Oubi selects an available installed GPU when the page opens. |
-| `Install` / `Uninstall` | Install or remove components for the selected GPU. Confirm with `y` or cancel with `n` in the terminal. Shared CUDA packages stay available while another configured card uses them. |
+| `GPU support version` | Choose a saved version beside the AMD or NVIDIA selector. Oubi tests it on the card before saving the choice. If the test fails, the active version stays selected. |
+| `Install` / `Uninstall` | Install the recommended version or remove all saved versions for the selected GPU. Confirm with `y` or cancel with `n` in the terminal. Shared CUDA packages stay available while another configured card uses them. |
 | `Gallery` / `Duplicates` / `Sorting` | Start in Gallery on first use, then cycle through Duplicates and Sorting. Gallery hides sorting controls and badges. Returning to Sorting clears the active filters. |
 | Panel borders | Drag a divider to resize adjacent panels. Oubi saves the layout for the next visit. |
 | Language and theme | Choose a language or follow the browser. Cycle through Light, Dark and Auto to set the theme or follow the system. |
@@ -133,7 +131,7 @@ Oubi writes tag sidecars, copies sorted images, and uses the `q` NSFW cutoff by 
 #### Updating persistent data
 
 - **Model weights** stay in `/cache`. Allow one online startup to record a complete model revision for offline use.
-- **GPU packages** stay in `/data`. After upgrading from 0.9.x, select the device and click **Install** once to match the new package checks. Allow internet access and space for the new download. Older environments remain on disk. Scheduled identification continues to use the CPU.
+- **GPU packages** stay in `/data`. On startup and after a successful installation, Oubi keeps up to two versions per AMD architecture or NVIDIA card. A new install keeps the version you were using as a fallback. Allow space for the download until the GPU test passes. After upgrading from 0.9.x, select a compatible saved version or click **Install** for the recommended one. If an older version is active, you can also choose **Install recommended version…** in the version list. Scheduled identification continues to use the CPU.
 - **Saved tags and comparisons** survive image updates. On startup or vault unlock, Oubi checks for interrupted changes recorded by this version. If a replacement file prevents recovery, keep both versions and resolve the conflict before retrying. On the first **Identify** run after upgrading, Oubi keeps the last CSV row for each path. Run **Duplicates** again to rebuild older vault comparisons using content hashes.
 
 #### AMD GPU tagging

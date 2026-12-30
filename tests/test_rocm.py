@@ -99,6 +99,7 @@ class RocmTests(unittest.TestCase):
                 command = thread.call_args.kwargs["args"][-1]
                 self.assertEqual(command[0], "/data/rocm/bin/python")
                 self.assertEqual(command[-4:], ["--device", "amd", "--gpu-arch", "gfx1102"])
+                self.runtime.release("gfx1102")
                 self.assertIn("cpu", tag_command(["/images"]))
 
     def test_pytorch_picks_matching_amd_device(self):

@@ -107,7 +107,7 @@ class RocmRuntime(GpuRuntime):
         visible = self.has_devices()
         gpus = read_gpu_topology(self.topology, self.devices) if visible else {}
         candidates = (gpus or ARCHITECTURES) if visible else ()
-        installed = {arch: name for arch in candidates if (name := self.installed(arch))}
+        installed, versions = self.version_status((arch, None) for arch in candidates if arch in ARCHITECTURES)
         return {
             "architectures": ARCHITECTURES,
             "default": self.default,
@@ -115,6 +115,7 @@ class RocmRuntime(GpuRuntime):
             "visible": visible,
             "gpus": gpus,
             "installed": installed,
+            "versions": versions,
             "install": self.installation_status(),
         }
 

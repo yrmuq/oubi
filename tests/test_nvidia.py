@@ -62,6 +62,7 @@ class NvidiaTests(unittest.TestCase):
 
     def test_jobs_use_verified_selected_gpu_and_reject_invalid_requests(self):
         app = App()
+        app.nvidia = NvidiaRuntime(self.enterContext(tempfile.TemporaryDirectory()))
         with patch.object(app.nvidia, "gpus", return_value=self.inventory(("", "cu130"))):
             self.assertEqual(app.nvidia.resolve("auto"), ("cu130", SECOND))
             with self.assertRaisesRegex(GpuError, "134"):
@@ -78,6 +79,7 @@ class NvidiaTests(unittest.TestCase):
                     command = thread.call_args.kwargs["args"][-1]
                     self.assertEqual(command[0], "/data/nvidia/bin/python")
                     self.assertEqual(command[-4:], ["--device", "nvidia", "--gpu-uuid", SECOND])
+                    app.nvidia.release("cu130")
 
     def test_tagger_selects_uuid_before_loading_torch(self):
         def load(*args):

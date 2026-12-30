@@ -18,6 +18,7 @@
 - Prefer a ready installed GPU at page startup and honor an explicit manual device selection while the device is available.
 - In the web interface, show the GPU bundle and its estimated download size in the shared terminal before starting a download. Accept `y` or `n` there for the specific pending installation or removal request.
 - Protect GPU runtime packages while a job uses them and retain a shared CUDA build while another card remains configured for it.
+- Keep at most two verified GPU versions per AMD architecture or NVIDIA card. Preserve the active version as the fallback when installing an update and test a saved version on the device before switching.
 - Read and write image tag sidecars only in the image directory's `tags/` subfolder, using the full image filename plus `.txt` to distinguish images with the same stem.
 - Recover recorded file and tag changes before the next write. Keep both versions when an unrelated replacement occupies the original path.
 - Keep manual and scheduled inference on the model revision verified at startup so a later download cannot change an active job.

@@ -38,7 +38,7 @@
 | `116` | The selected architecture does not match an accessible AMD GPU. |
 | `117` | The AMD GPU test failed or the selected GPU is unavailable. |
 | `119` | The GPU installer requires Linux x86_64. |
-| `120` | GPU support is already being installed. |
+| `120` | Another GPU operation is in progress. Try again when it finishes. |
 | `121` | AMD setup failed. See the container log for details. |
 | `122` | Unknown tagging device. |
 | `129` | Unknown NVIDIA GPU selection. |
@@ -77,7 +77,7 @@
 | `226` | Could not read this Oubi settings file. |
 | `228` | Could not export the settings. |
 | `232` | Could not import the settings. |
-| `233` | A job is using these GPU components. Wait for it to finish before removing them. |
+| `233` | A job is using these GPU components. Wait for it to finish before changing them. |
 | `236` | Could not remove the GPU components. |
 | `237` | GPU components are unavailable for this selection. |
 | `239` | Could not start the job. |
@@ -196,6 +196,9 @@
 | `482` | The duplicate database could not be opened. Restore it from a backup and repeat the search. |
 | `483` | The duplicate database could not be opened and identification failed. |
 | `487` | Invalid schedule entries were skipped. Check rows {rules}. |
+| `500` | This version is unavailable for the selected GPU. Choose an installed version. |
+| `501` | Could not save the GPU version selection. |
+| `502` | Could not finish removing old GPU packages. Oubi will try again at startup. |
 | `OUBI-DOCKER-001` | Unsupported architecture. |
 | `OUBI-DOCKER-002` | Cryptomator has no signed {architecture} archive |
 | `OUBI-DOCKER-003` | Unexpected Cryptomator signing fingerprint |

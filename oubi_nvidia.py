@@ -9,9 +9,8 @@ import threading
 import time
 from pathlib import Path
 
-from oubi_gpu import GPU_WHEELS, GpuError, GpuRuntime, PYPI_INDEX, REQUIREMENTS, gpu_smoke_test
+from oubi_gpu import GPU_UUID, GPU_WHEELS, GpuError, GpuRuntime, PYPI_INDEX, REQUIREMENTS, gpu_smoke_test
 
-GPU_UUID = re.compile(r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 # Minimum Linux driver and lowest compiled minor compute capability per GPU generation.
 CUDA_BUILDS = {
@@ -106,16 +105,17 @@ class NvidiaRuntime(GpuRuntime):
             "-r", REQUIREMENTS,
         )
 
+    def cleanup_targets(self):
+        return {card["uuid"]: card["build"] for card in self.gpus()}
+
     def status(self):
         gpus = self.gpus()
-        installed = {}
-        for gpu in gpus:
-            if gpu["build"] and (name := self.installed(gpu["build"], gpu["uuid"])):
-                installed[gpu["uuid"]] = name
+        installed, versions = self.version_status((gpu["build"], gpu["uuid"]) for gpu in gpus if gpu["build"])
         return {
             "gpus": gpus,
             "default": next((gpu["uuid"] for gpu in gpus if gpu["build"]), gpus[0]["uuid"] if gpus else ""),
             "installed": installed,
+            "versions": versions,
             "install": self.installation_status(),
         }
 

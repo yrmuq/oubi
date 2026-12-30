@@ -115,6 +115,8 @@ h1 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
 .compute { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding-inline-start: 12px; border-inline-start: 1px solid var(--line); box-sizing: border-box; }
 .compute[hidden] { display: none; }
 .compute select { font: inherit; color: var(--text); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 4px; min-width: 0; }
+#amd-controls, #nvidia-controls { flex-wrap: wrap; }
+.gpu-version { flex: 1 1 10em; max-width: min(100%, 14em); text-overflow: ellipsis; }
 #nvidia-card { max-width: 200px; }
 .compute button { padding: 5px 8px; }
 .folder-actions { margin-inline-start: auto; display: flex; gap: 6px; }
@@ -390,11 +392,13 @@ if (savedTheme === "light" || savedTheme === "dark") document.documentElement.se
     <div class="compute" id="amd-controls" hidden>
       <span>AMD</span>
       <select id="rocm-arch"></select>
+      <select id="rocm-version" class="gpu-version" hidden></select>
       <button type="button" class="secondary" id="rocm-install">Install</button>
     </div>
     <div class="compute" id="nvidia-controls" hidden>
       <span>NVIDIA</span>
       <select id="nvidia-card"><option value="auto">Auto</option></select>
+      <select id="nvidia-version" class="gpu-version" hidden></select>
       <button type="button" class="secondary" id="nvidia-install">Install</button>
     </div>
     <div class="compute">
@@ -750,8 +754,10 @@ const settingsFile = document.getElementById("settings-file");
 let settingsTrigger = null;
 let settingsImport = null;
 const rocmArch = document.getElementById("rocm-arch");
+const rocmVersion = document.getElementById("rocm-version");
 const rocmInstall = document.getElementById("rocm-install");
 const nvidiaCard = document.getElementById("nvidia-card");
+const nvidiaVersion = document.getElementById("nvidia-version");
 const nvidiaInstall = document.getElementById("nvidia-install");
 const terminalEntry = document.getElementById("terminal-entry");
 const terminalInput = document.getElementById("terminal-input");
@@ -1336,9 +1342,11 @@ function applyI18n() {
   document.getElementById("retry").textContent = t(5);
   deviceInput.setAttribute("aria-label", t(104));
   rocmArch.setAttribute("aria-label", t(107));
+  rocmVersion.setAttribute("aria-label", t(495) + " AMD");
   rocmInstall.setAttribute("aria-label", t(108));
   rocmInstall.textContent = t(157);
   nvidiaCard.setAttribute("aria-label", t(128));
+  nvidiaVersion.setAttribute("aria-label", t(495) + " NVIDIA");
   nvidiaInstall.setAttribute("aria-label", t(135));
   nvidiaInstall.textContent = t(157);
   terminalInput.setAttribute("aria-label", t(158));
@@ -2326,7 +2334,7 @@ async function tick() {
   gpuPrompt = data.gpu_prompt;
   gpuProgress = data.gpu_progress;
   showTerminalInput();
-  const readyDevices = { cpu: true, amd: showRocm(), nvidia: showNvidia() };
+  const readyDevices = { cpu: true, amd: showRocm(data.job_running), nvidia: showNvidia(data.job_running) };
   deviceInput.value = [manualDevice, preferredGpu, "amd", "nvidia", "cpu"].find(device => readyDevices[device] === true);
   let step = data.step || t(7);
   if (data.phase === "download" && !data.job_running) {
@@ -2405,13 +2413,40 @@ function showTerminalInput() {
   terminalInput.placeholder = t(159);
 }
 
+function showGpuVersions(select, versions = [], disabled) {
+  const active = versions.find(item => item.active);
+  const current = versions.some(item => item.current);
+  select.hidden = !versions.length || (versions.length === 1 && active?.current);
+  select.disabled = disabled || select.hidden;
+  if (select.hidden) return active;
+  const options = JSON.stringify([lang, versions]);
+  if (select.dataset.options !== options) {
+    select.replaceChildren();
+    if (!active) {
+      const placeholder = new Option(t(498), "");
+      placeholder.disabled = true;
+      select.add(placeholder);
+    }
+    for (const item of versions) {
+      const prefix = current ? t(item.current ? 496 : 497) + " · " : "";
+      select.add(new Option(prefix + item.label, item.id));
+    }
+    if (active && !current) select.add(new Option(t(499), "install"));
+    select.dataset.options = options;
+  }
+  const selected = active?.id || "";
+  if (select.value !== selected) select.value = selected;
+  select.title = select.selectedOptions[0]?.textContent || t(498);
+  return active;
+}
+
 function selectedRocmArch() {
   if (!rocmState || rocmArch.value !== "auto") return rocmArch.value;
   const candidates = Object.keys(rocmState.gpus).filter(arch => rocmState.architectures.includes(arch));
   return candidates.find(arch => rocmState.installed[arch]) || candidates[0];
 }
 
-function showRocm() {
+function showRocm(busy = wasBusy) {
   if (!rocmState) return false;
   const { architectures, gpus, installed, visible, install } = rocmState;
   if (!rocmArch.options.length) {
@@ -2429,6 +2464,7 @@ function showRocm() {
   document.getElementById("amd-controls").hidden = !visible;
   rocmArch.disabled = installing;
   rocmInstall.disabled = installing || !arch || !matches;
+  showGpuVersions(rocmVersion, rocmState.versions?.[arch], busy || rocmInstall.disabled);
   const action = name ? 229 : 157;
   rocmInstall.textContent = t(action);
   rocmInstall.setAttribute("aria-label", name ? t(229) + " AMD" : t(108));
@@ -2450,7 +2486,7 @@ function selectedNvidiaGpu() {
   return nvidiaState.gpus.find(gpu => nvidiaState.installed[gpu.uuid])?.uuid || nvidiaState.default;
 }
 
-function showNvidia() {
+function showNvidia(busy = wasBusy) {
   if (!nvidiaState) return false;
   const { gpus, installed, install } = nvidiaState;
   const options = JSON.stringify(gpus.map(({ uuid, name }) => [uuid, name]));
@@ -2469,13 +2505,14 @@ function showNvidia() {
   document.getElementById("nvidia-controls").hidden = !gpus.length;
   nvidiaCard.disabled = installing;
   nvidiaInstall.disabled = installing || !gpu?.build;
+  const active = showGpuVersions(nvidiaVersion, nvidiaState.versions?.[uuid], busy || nvidiaInstall.disabled);
   nvidiaInstall.textContent = t(name ? 229 : 157);
   nvidiaInstall.setAttribute("aria-label", name ? t(229) + " NVIDIA" : t(135));
   deviceInput.options[2].disabled = !name;
   let message;
   if (!gpu) message = errorText(130);
   else if (!gpu.build) message = errorText(134);
-  else if (name) message = t(138).replace("{gpu}", name).replace("{build}", gpu.build);
+  else if (name) message = t(138).replace("{gpu}", name).replace("{build}", active?.label || gpu.build);
   else if (install.gpu === uuid && install.state === "error") message = errorText(install.error);
   else message = t(137).replace("{gpu}", gpu.name).replace("{build}", gpu.build);
   nvidiaCard.title = nvidiaInstall.title = message;
@@ -2507,6 +2544,16 @@ async function sendGpuRequest(endpoint, payload, errorId) {
   return false;
 }
 
+async function changeGpuVersion(endpoint, choice, version) {
+  if (version === "install") {
+    if (await sendGpuRequest(endpoint, { ...choice, action: "install" }, 500)) terminalInput.focus();
+  } else if (version) {
+    await sendGpuRequest(endpoint, { ...choice, action: "select", version }, 500);
+  }
+}
+
+rocmVersion.onchange = () => changeGpuVersion("/api/rocm", { architecture: selectedRocmArch() }, rocmVersion.value);
+nvidiaVersion.onchange = () => changeGpuVersion("/api/nvidia", { gpu: selectedNvidiaGpu() }, nvidiaVersion.value);
 rocmArch.onchange = () => { showRocm(); tick(); };
 nvidiaCard.onchange = () => { showNvidia(); tick(); };
 deviceInput.onchange = () => {

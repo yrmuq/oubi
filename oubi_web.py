@@ -1228,8 +1228,8 @@ class App:
     def gpu_note(self, message_id, language, **values):
         self.gpu_line(text(message_id, language=language, **values))
 
-    def request_gpu_action(self, vendor, choice, language, *, action="install"):
-        if action not in ("install", "uninstall"):
+    def request_gpu_action(self, vendor, choice, language, *, action="install", version=None):
+        if action not in ("install", "uninstall", "select"):
             raise GpuError(89)
         with self.gpu_lock:
             if self.gpu_prompt:
@@ -1245,6 +1245,12 @@ class App:
                 target, gpu = runtime.resolve(choice)
                 name = next((card["name"] for card in runtime.gpus() if card["uuid"] == gpu), gpu)
                 package = f"{name} (CUDA {target})"
+            if action == "select":
+                def notify(message_id):
+                    self.gpu_note(message_id, language, device="AMD" if vendor == "amd" else "NVIDIA")
+
+                runtime.launch_select(target, gpu, version, notify=notify)
+                return
             if action == "uninstall":
                 runtime.check_removable(target, gpu)
                 message = text(230, language=language, package=package)
@@ -1321,7 +1327,7 @@ class App:
                 "percent": min(99, 100 * downloaded / expected) if expected else 0,
             }
             if install["state"] == "checking":
-                status["percent"] = 100
+                status.update(step=text(111, language=language), detail="", percent=100)
         public_prompt = {"id": prompt["id"], "message": prompt["message"]} if prompt else None
         return {"gpu_prompt": public_prompt, "gpu_progress": status,
                 "rocm": rocm, "nvidia": nvidia}
@@ -2917,7 +2923,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     vendor, field = ("amd", "architecture") if parsed.path == "/api/rocm" else ("nvidia", "gpu")
                     self.app.request_gpu_action(vendor, payload.get(field, "auto"), language,
-                                                action=payload.get("action", "install"))
+                                                action=payload.get("action", "install"), version=payload.get("version"))
             except GpuError as error:
                 if parsed.path != "/api/terminal":
                     self.app.gpu_note(error.message_id, language)
@@ -2996,6 +3002,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     app = App()
+
+    def cleanup_gpu_packages():
+        for runtime in (app.rocm, app.nvidia):
+            try:
+                runtime.cleanup()
+            except GpuError as error:
+                app.note(error_text(error.message_id))
+
     try:
         app._recover_library()
     except OSError as error:
@@ -3026,6 +3040,10 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     try:
         schedules.start()
+        try:
+            threading.Thread(target=cleanup_gpu_packages).start()
+        except RuntimeError:
+            app.note(error_text(502))
         server.serve_forever()
     finally:
         server.server_close()
