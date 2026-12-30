@@ -2,9 +2,9 @@
 """Раскладывает картинки по папкам по тегам из tags.csv (его делает tag_folder.py).
 
 Структура:  <выход>/<Тайтл>/<sfw|nsfw>/<персонаж или group>/<персонаж>_<тайтл>_0001.jpg
-Серия (имя совпадает, отличается только число из 1–2 цифр):
+Серия (имя совпадает, отличается номер страницы):
   <выход>/<Тайтл>/<sfw|nsfw>/<персонаж или group>/<общее имя>/<цифра>.jpg
-Если один персонаж опознан больше чем на половине страниц серии, его тег пишется на остальные.
+Если один персонаж опознан больше чем на половине страниц серии, его папка используется для всей серии.
 Если такого большинства нет, серия кладётся в group.
 
 Правила:
@@ -26,7 +26,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from oubi_files import (atomic_text, delete_source_images, image_revision, indexed_image_path,
+from oubi_files import (content_revision, delete_source_images, image_revision, indexed_image_path,
                         is_workspace_metadata, sidecar_path, stored_image_path)
 from oubi_index import report_changes
 
@@ -94,7 +94,8 @@ def under_roots(path, roots):
     return False
 
 
-PAGE_NUMBER = re.compile(r"(?<!\d)(\d{1,2})(?!\d)")
+PAGE_NUMBER = re.compile(r"(?<!\d)(\d+)(?!\d)")
+PAGE_LABEL = re.compile(r"(?:^|[^\w]|_)(?:p|page|стр)[ ._-]*$", re.IGNORECASE)
 
 
 def group_series(paths):
@@ -103,7 +104,12 @@ def group_series(paths):
         file = Path(path)
         stem = file.stem
         parent = str(file.parent)
-        for index, match in enumerate(PAGE_NUMBER.finditer(stem)):
+        matches = list(PAGE_NUMBER.finditer(stem))
+        labelled = [match for match in matches if PAGE_LABEL.search(stem[:match.start()])]
+        for index, match in enumerate(labelled or matches):
+            # Avoid grouping years, dimensions and long artwork IDs as pages.
+            if not labelled and len(match.group().lstrip("0")) > 3:
+                continue
             key = stem[:match.start()] + "#" + stem[match.end():]
             buckets[(parent, key)].append((path, int(match.group(1)), index))
     found = []
@@ -116,7 +122,7 @@ def group_series(paths):
         if len(by_file) < 2 or len(set(by_file.values())) < 2:
             continue
         found.append({"parent": parent, "key": key, "files": by_file, "slot": slot})
-    found.sort(key=lambda item: (-len(item["files"]), -item["slot"]))
+    found.sort(key=lambda item: (-item["slot"], -len(item["files"])))
     used = set()
     chosen = []
     for item in found:
@@ -167,18 +173,6 @@ def stick_character(row, tag):
     return True
 
 
-def stick_txt(path, tag):
-    txt = sidecar_path(path)
-    if not txt.is_file():
-        return
-    tags = [part.strip() for part in txt.read_text(encoding="utf-8", errors="replace").split(",") if part.strip()]
-    if tag in tags:
-        return
-    tags.insert(0, tag)
-    with atomic_text(txt) as handle:
-        handle.write(", ".join(tags))
-
-
 def tag_pool(row):
     tags = {item.casefold() for item in row.get("_gen") or ()}
     tags.update(item.casefold() for item in row.get("_style") or ())
@@ -216,18 +210,18 @@ def rating_of(row, nsfw_set):
 
 
 def series_targets(work, gender, nsfw_set, title_of, genres=(), group_keys=None):
-    by_file = {row["file"]: row for row in work}
+    by_file = {row["file"]: dict(row) for row in work}
     targets = {}
     stuck = []
     for group in group_series(list(by_file)):
         members = [by_file[path] for path in group["files"]]
         tag = majority_tag(members, gender)
         if tag:
+            sample = next(row for row in members if tag in row["_chars"])
             for row in members:
                 if stick_character(row, tag):
                     stuck.append((row["file"], tag))
             folder_char = base_name(tag)
-            sample = next(row for row in members if tag in row["_chars"])
             title = title_of(tag, sample)
         else:
             folder_char = "group"
@@ -256,13 +250,6 @@ def series_targets(work, gender, nsfw_set, title_of, genres=(), group_keys=None)
     return targets, stuck
 
 
-def write_tags(path, fieldnames, rows):
-    with atomic_text(path) as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({**row, "file": row.get("_stored_file", row.get("file", ""))})
-
 def girl_count(general):
     n = 0
     for t in general:
@@ -285,35 +272,48 @@ def main():
     ap.add_argument("--genres", default="", help=say(423))
     ap.add_argument("--sorted-list", default="", help=say(424))
     args = ap.parse_args()
+    if args.move and not args.dry_run and args.source_root:
+        from oubi_files import recover_files
+        recover_files(args.source_root, args.csv, args.sorted_list)
     with sort_history(args.sorted_list) as record:
         sort_files(args, record)
 
 
 def copy_new(source, target):
     with source.open("rb") as reader, target.open("xb") as writer:
+        def owns_target():
+            try:
+                return os.path.samestat(os.fstat(writer.fileno()), target.lstat())
+            except OSError:
+                return False
+
         try:
             shutil.copyfileobj(reader, writer)
             writer.flush()
             os.fsync(writer.fileno())
+            if not owns_target():
+                raise OSError("[426] " + say(426, path=target))
             shutil.copystat(source, target)
         except BaseException:
-            target.unlink(missing_ok=True)
+            if owns_target():
+                target.unlink(missing_ok=True)
             raise
 
 
 def sort_files(args, record):
-    with open(args.csv, encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
+    with open(args.csv, encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle, strict=True)
         fieldnames = list(reader.fieldnames or [])
         rows = list(reader)
-        if "file" not in fieldnames or any(not row.get("file") or None in row or None in row.values() for row in rows):
+        if ("file" not in fieldnames or len(set(fieldnames)) != len(fieldnames)
+                or any(not row.get("file") or None in row or None in row.values() for row in rows)):
             raise ValueError("[425] " + say(425))
+        if args.source_root is not None:
+            for row in rows:
+                row["file"] = os.path.normpath(indexed_image_path(row["file"], args.source_root))
         rows = list({row["file"]: row for row in rows}.values())
     sources = []
     for r in rows:
-        if args.source_root is not None and r.get("file"):
-            r["_stored_file"] = r["file"]
-            r["file"] = str(indexed_image_path(r["file"], args.source_root))
         if is_workspace_metadata(r.get("file") or ""):
             continue
         r["_chars"] = split(r.get("character", ""))
@@ -369,11 +369,6 @@ def sort_files(args, record):
     series, stuck = series_targets(work, gender, nsfw_set, title_of, args.genres, group_keys)
     for path, tag in stuck:
         print(say(72, path=path, tag=tag), flush=True)
-    if stuck and not args.dry_run and fieldnames:
-        report_changes(path for path, _ in stuck)
-        write_tags(args.csv, fieldnames, rows)
-        for path, tag in stuck:
-            stick_txt(path, tag)
     print(say(73, count=len(work)), flush=True)
     for index, r in enumerate(work, 1):
         if index == 1 or index % 25 == 0 or index == len(work):
@@ -455,7 +450,8 @@ def sort_files(args, record):
             if txt.parent.is_symlink():
                 raise ValueError(txt)
             copy_new(src, dst)
-            copies[dst] = image_revision(dst)
+            if args.move:
+                copies[src.absolute()] = (dst, image_revision(dst))
             if (args.move or args.copy_txt) and tags_revision:
                 destination = sidecar_path(dst)
                 if not args.copy_txt:
@@ -464,7 +460,8 @@ def sort_files(args, record):
                     raise ValueError(destination)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 copy_new(txt, destination)
-                copies[destination] = image_revision(destination)
+                if args.move:
+                    copies[txt.absolute()] = (destination, image_revision(destination))
             if image_revision(src) != revision:
                 raise OSError("[426] " + say(426, path=src))
             if args.move:
@@ -477,10 +474,21 @@ def sort_files(args, record):
         root = (args.source_root or Path(os.path.commonpath([src.absolute().parent for src, _, _ in moved]))).resolve()
         files = [(str(src.absolute().relative_to(root)), revision) for src, revision, _ in moved]
 
-        def validate_copies():
-            for path, expected in copies.items():
+        def check_copy(source, digest):
+            path, expected = copies[source]
+            try:
+                if content_revision(path, expected) == digest:
+                    return
+            except (OSError, ValueError) as error:
+                raise OSError("[426] " + say(426, path=path)) from error
+            raise OSError("[426] " + say(426, path=path))
+
+        def validate_destinations():
+            for path, expected in copies.values():
                 if image_revision(path) != expected:
                     raise OSError("[426] " + say(426, path=path))
+
+        def validate_sources():
             for src, _, expected in moved:
                 txt = sidecar_path(src)
                 if (image_revision(txt) if txt.is_file() else None) != expected:
@@ -490,7 +498,8 @@ def sort_files(args, record):
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
         try:
             if delete_source_images(root, files, index=args.csv, sorted_list=args.sorted_list,
-                                    excluded=args.exclude, before_commit=validate_copies):
+                                    excluded=args.exclude, before_commit=validate_sources,
+                                    archive=archive, check_staged=check_copy, final_check=validate_destinations):
                 print("[189] " + say(189), file=sys.stderr)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)

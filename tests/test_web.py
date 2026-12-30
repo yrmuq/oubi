@@ -122,8 +122,10 @@ class WebTests(unittest.TestCase):
             os.environ.update(previous)
 
     def test_preflight_requires_the_mounts(self):
-        self.assertIn("/images", preflight("tag"))
-        self.assertIn("/output", preflight("sort"))
+        with TemporaryDirectory() as tmp:
+            missing = SimpleNamespace(images=Path(tmp) / "images", output=Path(tmp) / "output", excluded=None)
+            self.assertIn("/images", preflight("tag", workspace=missing))
+            self.assertIn("/output", preflight("sort", workspace=missing))
 
     def test_folder_marks_and_roots(self):
         self.assertEqual(mark(0, 4), "none")

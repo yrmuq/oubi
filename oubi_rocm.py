@@ -100,7 +100,7 @@ class RocmRuntime(GpuRuntime):
         return choice
 
     def environment(self, arch):
-        name = f"rocm{ROCM_VERSION}-torch{WHEELS['torch']}-{sys.implementation.cache_tag}-{arch}"
+        name = f"rocm{ROCM_VERSION}-{WHEELS['sha256'][:16]}-torch{WHEELS['torch']}-{arch}"
         return self.wheel_environment(name, f"{WHEELS['torchvision']}+rocm{ROCM_VERSION}")
 
     def status(self):

@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from oubi_files import (IMAGE_EXTS, apply_index_changes, direct_image_files, sidecar_path,
-                        stage_migrated_indexes)
+from oubi_files import (IMAGE_EXTS, RecoveryConflict, apply_index_changes, direct_image_files,
+                        sidecar_path, stage_migrated_indexes)
 
 QUARTER_FOLDER = re.compile(r"[0-9]{4}-Q[1-4]")
 
@@ -53,9 +53,15 @@ def migration_options(workspace, payload):
     try:
         origin = migration_folder(workspace, source)
         target = migration_folder(workspace, destination) if destination is not None else origin
+        if destination is not None and in_quarter(target, Path(workspace.images).resolve()):
+            raise MigrationError(461)
     except (OSError, ValueError, RuntimeError) as error:
         raise MigrationError(397) from error
     return origin, target, recursive
+
+
+def in_quarter(path, root):
+    return any(QUARTER_FOLDER.fullmatch(part) for part in path.relative_to(root).parts)
 
 
 def bucket_for(image):
@@ -103,9 +109,11 @@ def make_plan(workspace, source, destination, recursive, cancelled):
     def skip(path, code):
         skipped.append({"path": path.relative_to(root).as_posix(), "code": code})
 
-    if any(QUARTER_FOLDER.fullmatch(part) for part in source.relative_to(root).parts):
+    if in_quarter(source, root):
         skip(source, 409)
         return moves, skipped
+    if in_quarter(destination, root):
+        raise MigrationError(461)
 
     for image in sorted(direct_image_files(source)):
         if cancelled():
@@ -181,7 +189,11 @@ def migrate(workspace, source, destination, recursive, *, cancelled, progress, b
     if not plan:
         return {}, skipped, False
 
-    completed = []
+    paths = []
+    for move in plan:
+        if move.sidecar:
+            paths.append((sidecar_path(move.source), sidecar_path(move.target)))
+        paths.append((move.source, move.target))
     created = []
 
     def mkdir(path):
@@ -191,44 +203,36 @@ def migrate(workspace, source, destination, recursive, *, cancelled, progress, b
         elif path.is_symlink() or not path.is_dir():
             raise OSError(f"Expected a directory: {path.relative_to(root)}")
 
-    def move_path(origin, target):
-        move_into_empty_path(origin, target)
-        completed.append((origin, target))
+    def move_files():
+        for path in sorted({move.target.parent for move in plan}):
+            mkdir(path)
+        progress(0, len(plan))
+        for done, move in enumerate(plan, 1):
+            if cancelled():
+                raise InterruptedError
+            if move.sidecar:
+                target_tags = sidecar_path(move.target)
+                mkdir(target_tags.parent)
+                move_into_empty_path(sidecar_path(move.source), target_tags)
+            move_into_empty_path(move.source, move.target)
+            progress(done, len(plan))
+        if cancelled():
+            raise InterruptedError
 
     with ExitStack() as cleanup:
         changes = stage_migrated_indexes(root, moved, workspace.csv, workspace.sorted_list, cleanup)
         if cancelled():
             raise InterruptedError
-        before_move()
         try:
-            for path in sorted({move.target.parent for move in plan}):
-                mkdir(path)
-            progress(0, len(plan))
-            for done, move in enumerate(plan, 1):
-                if cancelled():
-                    raise InterruptedError
-                if move.sidecar:
-                    target_tags = sidecar_path(move.target)
-                    mkdir(target_tags.parent)
-                    move_path(sidecar_path(move.source), target_tags)
-                move_path(move.source, move.target)
-                progress(done, len(plan))
-            if cancelled():
-                raise InterruptedError
-            cleanup_pending = apply_index_changes(changes)
-        except (OSError, ValueError) as error:
-            failed_restores = []
-            for origin, target in reversed(completed):
-                try:
-                    move_into_empty_path(target, origin)
-                except OSError:
-                    failed_restores.append(target.relative_to(root).as_posix())
+            cleanup_pending = apply_index_changes(changes, root, workspace.csv, moves=paths,
+                                                  move_files=move_files, before_commit=before_move)
+        except Exception as error:
             for path in reversed(created):
                 try:
                     path.rmdir()
                 except OSError:
                     continue
-            if failed_restores:
-                raise MigrationError(400, paths=", ".join(failed_restores)) from error
+            if isinstance(error, RecoveryConflict):
+                raise MigrationError(400, paths=str(error)) from error
             raise
     return moved, skipped, cleanup_pending

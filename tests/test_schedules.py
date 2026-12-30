@@ -8,8 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from oubi_schedule import ScheduleError, Schedules, cron_matches, parse_cron, vault_credential
-from oubi_web import App, execute_schedule, release_schedule, reserve_schedule, write_json_file
+from oubi_cryptomator import VaultError
+from oubi_duplicates import DuplicateError
+from oubi_schedule import ScheduleError, Schedules, cron_matches, parse_cron, schedule_folder, vault_credential
+from oubi_web import App, execute_schedule, release_schedule, reserve_schedule, run_scheduled_operations, write_json_file
 
 
 class CronTests(unittest.TestCase):
@@ -29,6 +31,13 @@ class CronTests(unittest.TestCase):
         for expression in ("@daily", "60 * * * *", "*/0 * * * *", "* * * * 8", "50-20 * * * *"):
             with self.subTest(expression=expression), self.assertRaises(ScheduleError):
                 parse_cron(expression)
+
+    def test_schedule_folder_preserves_significant_whitespace(self):
+        for value in (" album", "album ", " ", "trip/ photos ", ""):
+            self.assertEqual(schedule_folder(value), value)
+        for invalid in (" /../other", "album\n", "album\r", "\ud800"):
+            with self.assertRaises(ScheduleError):
+                schedule_folder(invalid)
 
 
 class ScheduleTests(unittest.TestCase):
@@ -74,6 +83,62 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(result["result"], 337)
         self.assertIsInstance(result["last_run"], int)
 
+    def test_waiting_run_survives_restart_but_completed_and_cancelled_runs_do_not(self):
+        self.reserve.return_value = False
+        now = datetime.now().astimezone()
+        expression = f"{now.minute} {now.hour} * * *"
+        id_ = self.scheduler.add(expression, "images", " trip", "tag", None)
+        self.run_slot(now)
+        self.scheduler.close()
+        self.scheduler = self.make_scheduler()
+        self.addCleanup(self.scheduler.close)
+        self.assertTrue(self.scheduler.public()[0]["pending"])
+        self.reserve.return_value = True
+        self.run_slot(now + timedelta(minutes=5))
+        self.execute.assert_called_once()
+        self.assertEqual(self.execute.call_args.args[0]["folder"], " trip")
+        self.assertFalse(self.make_scheduler().public()[0]["pending"])
+        self.reserve.return_value = False
+        self.scheduler.run_now(id_)
+        self.wait_for_worker()
+        self.scheduler.close()
+        restored = self.make_scheduler()
+        self.addCleanup(restored.close)
+        self.assertTrue(restored.public()[0]["pending"])
+        restored.stop_now(id_)
+        self.assertFalse(self.make_scheduler().public()[0]["pending"])
+
+    def test_isolate_damaged_entry_and_preserve_original(self):
+        id_ = self.scheduler.add("* * * * *", "images", "trip", "tag", None)
+        raw = json.loads(self.path.read_text())
+        raw["b" * 32] = dict(raw[id_], cron="broken")
+        write_json_file(self.path, raw)
+        original = self.path.read_bytes()
+        with patch("oubi_schedule.NamedTemporaryFile", side_effect=OSError("disk full")):
+            failed = self.make_scheduler()
+            self.assertTrue(failed.load_failed)
+            self.report.assert_called_once_with(481)
+            self.assertEqual(self.path.read_bytes(), original)
+        restored = self.make_scheduler()
+        self.assertEqual(restored.invalid, [2])
+        self.assertEqual([rule["id"] for rule in restored.public()], [id_])
+        backup, = self.path.parent.glob("schedules-damaged-*.json")
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(set(json.loads(self.path.read_text())), {id_})
+        self.assertFalse(self.make_scheduler().invalid)
+
+    def test_worker_creation_failure_retains_queue_and_allows_retry(self):
+        id_ = self.scheduler.add("* * * * *", "images", "", "tag", None)
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError("busy")):
+            with self.assertRaises(ScheduleError) as error:
+                self.scheduler.run_now(id_)
+        self.assertEqual(error.exception.code, 480)
+        self.assertIsNone(self.scheduler.worker)
+        self.assertTrue(self.make_scheduler().public()[0]["pending"])
+        self.run_slot(datetime.now().astimezone())
+        self.execute.assert_called_once()
+
     def test_run_now_coalesces_clicks_and_keeps_the_cron_time(self):
         next_hour = (datetime.now().astimezone() + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
         expression = f"0 {next_hour.hour} * * *"
@@ -116,6 +181,11 @@ class ScheduleTests(unittest.TestCase):
             self.assertNotIn("credential", self.scheduler.public()[0])
             self.run_slot(datetime.now().astimezone())
             self.assertTrue(self.scheduler.public()[0]["blocked"])
+            self.scheduler.edit(id_, "0 2 * * *", "vault", None, "tag", "")
+            self.assertTrue(self.scheduler.public()[0]["blocked"])
+            with self.assertRaises(ScheduleError) as error:
+                self.scheduler.run_now(id_)
+            self.assertEqual(error.exception.code, 328)
             self.execute.assert_not_called()
             self.scheduler.replace_password(id_, "new secret")
             self.assertFalse(self.scheduler.public()[0]["blocked"])
@@ -150,7 +220,8 @@ class ScheduleTests(unittest.TestCase):
             credential.reset_mock()
 
             self.scheduler.edit(id_, "0  3 * * *", "vault", "Photos/Trips", "both", "")
-            updated, = self.make_scheduler().public()
+            updated, = self.make_scheduler().public(vault_owner=True)
+            self.assertIsNone(self.make_scheduler().public()[0]["folder"])
             self.assertEqual((updated["id"], updated["cron"], updated["folder"], updated["action"]),
                              (id_, "0 3 * * *", "Photos/Trips", "both"))
             self.assertEqual((updated["last_run"], updated["result"]), (last_run, 337))
@@ -160,7 +231,9 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaises(ScheduleError) as error:
                 self.scheduler.edit(id_, "0 3 * * *", "vault", "/Photos/Trips", "both", None)
             self.assertEqual(error.exception.code, 325)
-            self.assertEqual(self.scheduler.public()[0], updated)
+            self.assertEqual(self.scheduler.public(vault_owner=True)[0], updated)
+            self.scheduler.edit(id_, "0 3 * * *", "vault", None, "both", "")
+            self.assertEqual(self.scheduler.public(vault_owner=True)[0], updated)
 
             self.scheduler.edit(id_, "0 3 * * *", "images", "", "tag", None)
             self.assertNotIn("credential", json.loads(self.path.read_text())[id_])
@@ -227,6 +300,34 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(result["result"], 337)
         self.assertIsNone(result["progress"])
 
+    def test_vault_progress_never_discloses_private_paths(self):
+        public = []
+
+        def execute(rule, password, stopping, report):
+            report({"stage": 1, "step": "Now: tagging /Trip/secret.jpg", "detail": "/Trip/secret.jpg",
+                    "percent": 50, "tag_scan": {"done": 1, "total": 2}})
+            public.extend(self.scheduler.public())
+            return 337
+
+        self.execute.side_effect = execute
+        with patch("oubi_schedule.vault_credential", return_value="fixture"):
+            id_ = self.scheduler.add("* * * * *", "vault", "Trip", "tag", "fixture")
+            self.scheduler.run_now(id_)
+            self.wait_for_worker()
+        self.assertNotIn("Trip", json.dumps(public))
+        self.assertEqual(public[0]["progress"], {"stage": 1, "percent": 50, "tag_scan": {"done": 1, "total": 2}})
+        self.assertEqual(self.scheduler.public(vault_owner=True)[0]["folder"], "Trip")
+
+    def test_temporary_tpm_failure_does_not_suspend_rule(self):
+        with patch("oubi_schedule.vault_credential", side_effect=["fixture", ScheduleError(365), "fixture"]):
+            self.scheduler.add("* * * * *", "vault", "", "tag", "fixture")
+            now = datetime.now().astimezone()
+            self.run_slot(now)
+            self.assertFalse(self.scheduler.public()[0]["blocked"])
+            self.assertEqual(self.scheduler.public()[0]["result"], 365)
+            self.run_slot(now + timedelta(minutes=1))
+            self.execute.assert_called_once()
+
     @patch("oubi_schedule.local_tpm_available", return_value=True)
     @patch("oubi_schedule.subprocess.run")
     def test_tpm_secret_subprocess_uses_stdin_and_both_keys(self, run, available):
@@ -262,13 +363,66 @@ class ScheduleTests(unittest.TestCase):
 
 
 class ScheduledWorkspaceTests(unittest.TestCase):
+    def test_corrupt_duplicate_database_does_not_skip_identification(self):
+        app = App()
+        app.model_state = "ready"
+        app.duplicate_results = Mock(side_effect=DuplicateError(276, error="damaged"))
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "trip").mkdir()
+            (Path(root) / " trip").mkdir()
+            workspace = SimpleNamespace(images=root, excluded=None)
+            background = SimpleNamespace(paths=workspace, start=Mock(return_value=None), job_running=False, job_result=0)
+            rule = {"source": "images", "folder": " trip", "action": "both"}
+            result = run_scheduled_operations(app, background, rule, threading.Event(), Mock())
+            self.assertEqual(result, 482)
+            background.start.assert_called_once_with("tag", [" trip"], device="cpu")
+            background.job_result = 1
+            self.assertEqual(run_scheduled_operations(app, background, rule, threading.Event(), Mock()), 483)
+
+    def test_failed_unmount_keeps_control_and_blocks_reopening(self):
+        app = App()
+        app.model_state = "ready"
+        app.vault.path = Path("/dummy")
+        rule = {"source": "vault", "action": "tag", "folder": ""}
+        self.assertTrue(reserve_schedule(app, rule))
+        with (patch("oubi_web.Vault") as private, patch("oubi_web.Workspace.encrypted"),
+              patch("oubi_web.App"), patch("oubi_web.run_scheduled_operations", return_value=337)):
+            private.return_value.close.side_effect = VaultError(170)
+            self.assertEqual(execute_schedule(app, rule, "fixture", threading.Event(), Mock()), 344)
+            self.assertEqual(private.return_value.close.call_count, 2)
+            self.assertIs(app.vault.pending_close, private.return_value)
+            release_schedule(app, rule)
+            self.assertFalse(reserve_schedule(app, rule))
+            self.assertIsNone(app.vault.app)
+            self.assertFalse(app.vault.token)
+            private.return_value.close.side_effect = None
+            self.assertTrue(reserve_schedule(app, rule))
+            self.assertIsNone(app.vault.pending_close)
+            release_schedule(app, rule)
+
+    def test_stale_manual_process_is_cleaned_before_reservation(self):
+        app = App()
+        app.model_state = "ready"
+        rule = {"source": "vault", "action": "tag", "folder": ""}
+        app.vault.process = Mock()
+        app.vault.process.poll.return_value = 1
+        app.vault.token = "stale"
+        with patch.object(app.vault, "is_mounted", return_value=False):
+            self.assertTrue(reserve_schedule(app, rule))
+            self.assertIsNone(app.vault.process)
+            self.assertFalse(app.vault.token)
+            release_schedule(app, rule)
+
     def test_vault_waits_and_background_open_cannot_supply_a_browser_scope(self):
         app = App()
         app.model_state = "ready"
         rule = {"source": "vault", "folder": "trip", "action": "both"}
-        app.vault.process = object()
-        self.assertFalse(reserve_schedule(app, rule))
+        app.vault.process = SimpleNamespace(poll=lambda: None)
+        app.vault.token = "active"
+        with patch.object(app.vault, "is_mounted", return_value=True):
+            self.assertFalse(reserve_schedule(app, rule))
         app.vault.process = None
+        app.vault.token = ""
         app.vault.path = Path("/crypt")
         self.assertTrue(reserve_schedule(app, rule))
         with (patch("oubi_web.Vault") as vault, patch("oubi_web.Workspace.encrypted"),

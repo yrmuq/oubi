@@ -158,6 +158,73 @@ class VaultWorkspaceTests(unittest.TestCase):
         self.assertEqual(failure.exception.message_id, 245)
         self.assertEqual(failure.exception.values["path"], mount)
 
+    def test_disconnect_after_unlock_requires_the_password_and_the_same_session_to_close(self):
+        (self.root / "vault.cryptomator").touch()
+        vault = Vault(self.root, self.root / "mount")
+        vault.lock = threading.Lock()
+        handler = Handler.__new__(Handler)
+        handler.headers = Mock()
+        handler.headers.get_content_type.return_value = "application/json"
+        handler.app = SimpleNamespace(vault=vault, rocm=None, nvidia=None)
+        handler._language = Mock(return_value="en")
+        handler._cookie = lambda token: token
+        process = SimpleNamespace(poll=lambda: None, stdin=BytesIO())
+        replies = []
+
+        def disconnected(status, body, *, cookie):
+            self.assertFalse(vault.lock.locked())
+            self.assertEqual(status, 200)
+            raise BrokenPipeError
+
+        def receive(status, body, *, cookie):
+            self.assertFalse(vault.lock.locked())
+            self.assertFalse(cookie)
+            replies.append((status, body))
+
+        with (patch("oubi_cryptomator.subprocess.Popen", return_value=process),
+              patch.object(vault, "is_mounted", side_effect=[False, True, True]),
+              patch.object(vault, "_unmount") as unmount, patch("oubi_web.App") as app):
+            app.return_value.catalog = None
+            app.return_value.duplicate_store = None
+            app.return_value.paths.start_folder = ""
+            app.return_value.status.return_value = {"job_running": False}
+            handler._send = disconnected
+            with self.assertRaises(BrokenPipeError):
+                handler._vault_action("/api/vault/unlock", {"password": "fixture"})
+            handler._send = receive
+            handler._vault_action("/api/vault/unlock", {"password": "fixture"})
+            self.assertEqual(replies[-1][1]["code"], 167)
+            session = replies[-1][1]["session"]
+            request = {"password": "fixture", "end_previous": True, "session": session}
+            handler._vault_action("/api/vault/unlock", dict(request, password="wrong"))
+            self.assertEqual(replies[-1][1]["code"], 164)
+            handler._vault_action("/api/vault/unlock", dict(request, session="stale"))
+            self.assertEqual(replies[-1][1]["code"], 172)
+            app.return_value.status.return_value = {"job_running": True}
+            handler._vault_action("/api/vault/unlock", request)
+            self.assertEqual(replies[-1][1]["code"], 173)
+            unmount.assert_not_called()
+            app.return_value.status.return_value = {"job_running": False}
+            handler._vault_action("/api/vault/unlock", request)
+            self.assertEqual(replies[-1], (200, {"scope": "", "folder": ""}))
+            unmount.assert_called_once()
+            self.assertFalse(vault.token)
+            self.assertFalse(vault.session)
+            self.assertIsNone(vault._confirmation)
+
+    def test_shutdown_retries_an_unclosed_private_mount_without_exposing_diagnostics(self):
+        vault = Vault(self.root, self.root / "mount")
+        private = vault.pending_close = Mock()
+        private.close.side_effect = VaultError(170, "private diagnostics")
+        with self.assertRaises(VaultError) as failure:
+            vault.close()
+        self.assertEqual(failure.exception.message_id, 344)
+        self.assertFalse(failure.exception.detail)
+        self.assertIs(vault.pending_close, private)
+        private.close.side_effect = None
+        vault.close()
+        self.assertIsNone(vault.pending_close)
+
     def test_unlock_distinguishes_data_permissions_from_a_fuse_failure(self):
         mount = self.root / "mount"
         vault = SimpleNamespace(lock=threading.Lock(), mount=mount, unlock=Mock(), close=Mock())

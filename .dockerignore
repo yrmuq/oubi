@@ -1,8 +1,6 @@
 .git
 .github
-.env
-.env.*
-!.env.example
+**/*.[eE][nN][vV]*
 __pycache__/
 *.py[cod]
 tests

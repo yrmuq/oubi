@@ -181,6 +181,21 @@
 | `432` | Cannot verify the preview file revision. |
 | `433` | Could not load folder contents. Refresh the folder. |
 | `434` | Hugging Face did not return a valid model revision. |
+| `435` | Duplicate search was incomplete. Unreadable or changed files: {count}. The previous list was kept. |
+| `436` | Could not start the folder count. Try again. |
+| `440` | Local model is missing a valid configuration or weights. |
+| `441` | Model files are incomplete or damaged. |
+| `442` | Could not read {count} folders or files. Results are incomplete. |
+| `443` | The image changed during tagging. Retry it: {path} |
+| `444` | Cannot recover unfinished tag records. Check the pending file beside the tag index. |
+| `446` | Some unfinished records no longer match their image, tags or index: {count}. |
+| `460` | Could not recover an interrupted file operation. Check both locations before continuing: {error} |
+| `461` | Choose a destination outside existing year and quarter folders. |
+| `480` | Could not start the schedule worker. Waiting tasks will be retried automatically. |
+| `481` | Could not preserve damaged schedules. The original file is unchanged. |
+| `482` | The duplicate database could not be opened. Restore it from a backup and repeat the search. |
+| `483` | The duplicate database could not be opened and identification failed. |
+| `487` | Invalid schedule entries were skipped. Check rows {rules}. |
 | `OUBI-DOCKER-001` | Unsupported architecture. |
 | `OUBI-DOCKER-002` | Cryptomator has no signed {architecture} archive |
 | `OUBI-DOCKER-003` | Unexpected Cryptomator signing fingerprint |
@@ -204,6 +219,7 @@
 | `OUBI-DOCKER-021` | No image checks for variant $VARIANT. |
 | `OUBI-DOCKER-022` | Expected at most one CPU constraints file. |
 | `OUBI-DOCKER-023` | Expected image or version as the Python base query. |
+| `OUBI-DOCKER-024` | The image channel does not match the deployment. |
 | `OUBI-SMOKE-001` | Oubi did not start with a ready local model |
 | `OUBI-SMOKE-002` | ROCm devices are visible in the CPU container. |
 | `OUBI-SMOKE-003` | Unexpected ROCm packages in a fresh data volume. |
@@ -238,6 +254,14 @@
 | `OUBI-SMOKE-032` | The TPM service did not create its socket. |
 | `OUBI-SMOKE-033` | The TPM service returned an unexpected probe response. |
 | `OUBI-SMOKE-034` | The TPM service replied to an unauthorized user. |
+| `OUBI-SMOKE-035` | The wrong channel did not stop before startup. |
+| `OUBI-SMOKE-036` | CPU inference returned invalid scores. |
+| `OUBI-SMOKE-037` | Unexpected application title. |
+| `OUBI-SMOKE-038` | Unexpected shortcut name. |
+| `OUBI-SMOKE-039` | Unexpected shortcut identity. |
+| `OUBI-SMOKE-040` | Dev settings changed on replacement. |
+| `OUBI-SMOKE-041` | Dev failed to restart. |
+| `OUBI-SMOKE-042` | Stable identity or settings changed. |
 | `OUBI-TPM-001` | OUBI_TPM_UID must be the numeric UID of Oubi |
 | `OUBI-TPM-002` | read host machine ID: {error} |
 | `OUBI-TPM-003` | host /etc/machine-id must contain a valid machine ID |

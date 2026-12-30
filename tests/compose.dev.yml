@@ -1,0 +1,39 @@
+name: oubi-dev
+services:
+  oubi-dev:
+    image: ghcr.io/yrmuq/oubi:dev
+    user: "1000:1000"
+    environment:
+      OUBI_CHANNEL: dev
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - dev-data:/data
+      - dev-cache:/cache
+      - dev-images:/images
+      - dev-output:/output
+      - dev-socket:/run/oubi-tpm:ro
+  oubi-tpm-dev:
+    image: ghcr.io/yrmuq/oubi-tpm:dev
+    environment:
+      OUBI_CHANNEL: dev
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    configs:
+      - source: machine-id
+        target: /etc/machine-id
+    volumes:
+      - dev-keys:/var/lib/oubi-tpm
+      - dev-socket:/run/oubi-tpm
+configs:
+  machine-id:
+    content: "0123456789abcdef0123456789abcdef"
+volumes:
+  dev-data:
+  dev-cache:
+  dev-images:
+  dev-output:
+  dev-socket:
+  dev-keys:
