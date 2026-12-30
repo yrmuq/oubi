@@ -13,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 keys=$(docker volume create)
-service=$(docker run --detach --network none --read-only --cap-drop ALL \
+service=$(docker run --detach -e OUBI_CHANNEL --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --user 0:0 \
     -v /etc/machine-id:/etc/machine-id:ro \
     -v "$sockets:/run/oubi-tpm" -v "$keys:/var/lib/oubi-tpm" "$image")

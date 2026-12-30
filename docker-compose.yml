@@ -12,32 +12,32 @@ services:
       - ${LOCATION}/docker/data/oubi/data:/data
       - ${LOCATION}/docker/data/oubi/cache:/cache
     environment:
-      - TZ=${TZ}
-      - OUBI_MODEL=${OUBI_MODEL}
-      - OUBI_BATCH_SIZE=${OUBI_BATCH_SIZE}
-      - OUBI_GENRE_1=${OUBI_GENRE_1}
-      - OUBI_GENRE_2=${OUBI_GENRE_2}
-      - OUBI_GENRE_3=${OUBI_GENRE_3}
-      - OUBI_GENRE_4=${OUBI_GENRE_4}
-      - OUBI_GENRE_5=${OUBI_GENRE_5}
-      - OUBI_GENRE_6=${OUBI_GENRE_6}
-      - OUBI_GENRE_7=${OUBI_GENRE_7}
-      - OUBI_GENRE_8=${OUBI_GENRE_8}
-      - OUBI_GENRE_9=${OUBI_GENRE_9}
-      - OUBI_GENRE_10=${OUBI_GENRE_10}
-      - OUBI_GENRE_11=${OUBI_GENRE_11}
-      - OUBI_GENRE_12=${OUBI_GENRE_12}
-      - OUBI_GENRE_13=${OUBI_GENRE_13}
-      - OUBI_GENRE_14=${OUBI_GENRE_14}
-      - OUBI_GENRE_15=${OUBI_GENRE_15}
-      - OUBI_GENRE_16=${OUBI_GENRE_16}
-      - OUBI_GENRE_17=${OUBI_GENRE_17}
-      - OUBI_GENRE_18=${OUBI_GENRE_18}
-      - OUBI_GENRE_19=${OUBI_GENRE_19}
-      - OUBI_GENRE_20=${OUBI_GENRE_20}
-      - HSA_OVERRIDE_GFX_VERSION=${HSA_OVERRIDE_GFX_VERSION}
+      - TZ=${TZ:-UTC}
+      - OUBI_MODEL=${OUBI_MODEL:-}
+      - OUBI_BATCH_SIZE=${OUBI_BATCH_SIZE:-1}
+      - OUBI_GENRE_1=${OUBI_GENRE_1:-}
+      - OUBI_GENRE_2=${OUBI_GENRE_2:-}
+      - OUBI_GENRE_3=${OUBI_GENRE_3:-}
+      - OUBI_GENRE_4=${OUBI_GENRE_4:-}
+      - OUBI_GENRE_5=${OUBI_GENRE_5:-}
+      - OUBI_GENRE_6=${OUBI_GENRE_6:-}
+      - OUBI_GENRE_7=${OUBI_GENRE_7:-}
+      - OUBI_GENRE_8=${OUBI_GENRE_8:-}
+      - OUBI_GENRE_9=${OUBI_GENRE_9:-}
+      - OUBI_GENRE_10=${OUBI_GENRE_10:-}
+      - OUBI_GENRE_11=${OUBI_GENRE_11:-}
+      - OUBI_GENRE_12=${OUBI_GENRE_12:-}
+      - OUBI_GENRE_13=${OUBI_GENRE_13:-}
+      - OUBI_GENRE_14=${OUBI_GENRE_14:-}
+      - OUBI_GENRE_15=${OUBI_GENRE_15:-}
+      - OUBI_GENRE_16=${OUBI_GENRE_16:-}
+      - OUBI_GENRE_17=${OUBI_GENRE_17:-}
+      - OUBI_GENRE_18=${OUBI_GENRE_18:-}
+      - OUBI_GENRE_19=${OUBI_GENRE_19:-}
+      - OUBI_GENRE_20=${OUBI_GENRE_20:-}
+      - HSA_OVERRIDE_GFX_VERSION=${HSA_OVERRIDE_GFX_VERSION:-}
       - OUBI_ROCM_ARCH=${OUBI_ROCM_ARCH:-auto}
-      - HF_TOKEN=${HF_TOKEN}
+      - HF_TOKEN=${HF_TOKEN:-}
     logging:
       driver: json-file
       options:

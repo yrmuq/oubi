@@ -29,16 +29,20 @@ class TagBatchTests(unittest.TestCase):
     def test_model_files_and_pipeline_use_the_same_discovered_revision(self):
         revision = "a" * 40
         model = "local-test/example-model"
-        file = SimpleNamespace(rfilename="config.json", size=50)
+        files = [SimpleNamespace(rfilename=name, size=50) for name in ("config.json", "model.safetensors")]
         hub = SimpleNamespace(HfApi=Mock(return_value=SimpleNamespace(model_info=Mock(
-            return_value=SimpleNamespace(sha=revision, siblings=[file])))),
+            return_value=SimpleNamespace(sha=revision, siblings=files)))),
             try_to_load_from_cache=Mock(return_value=None), hf_hub_download=Mock())
         pipeline = Mock()
         modules = {"huggingface_hub": hub, "transformers": SimpleNamespace(pipeline=pipeline),
                    "torch": SimpleNamespace(float32=object())}
-        with patch.dict(sys.modules, modules), patch("tag_folder.say", return_value=""):
+        with TemporaryDirectory() as home, patch.dict(os.environ, {"HF_HOME": home, "OUBI_MODEL_REVISION": ""}), \
+                patch.dict(sys.modules, modules), patch("tag_folder.say", return_value=""):
+            part = Path(home) / "part"
+            part.write_bytes(b"x" * 50)
+            hub.hf_hub_download.return_value = str(part)
             load_tagger(model, device="cpu")
-        hub.try_to_load_from_cache.assert_called_once_with(model, "config.json", revision=revision)
+        hub.try_to_load_from_cache.assert_any_call(model, "config.json", revision=revision)
         self.assertEqual(hub.hf_hub_download.call_args.kwargs["revision"], revision)
         self.assertEqual(pipeline.call_args.kwargs["revision"], revision)
 

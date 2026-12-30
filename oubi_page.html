@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>oubi</title>
+<title>__OUBI_NAME__</title>
 <link rel="icon" href="/assets/oubi-192.png" type="image/png" sizes="192x192">
 <link rel="icon" href="/assets/oubi.svg" type="image/svg+xml" sizes="any">
 <link rel="apple-touch-icon" href="/assets/oubi-192.png">
@@ -14,7 +14,7 @@
   --bg: #f2f2f2;
   --text: #1c1c1c;
   --muted: #5e5e5e;
-  --pane: #fff;
+  --pane: #f8f8f8;
   --line: #c6c6c6;
   --folder-tab: #d7a441;
   --folder: #e7b84a;
@@ -272,7 +272,7 @@ body.arrange .block * { pointer-events: none; }
 .genre-field { position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .genre-field input, .genre-ghost { font: inherit; padding: 4px 6px; box-sizing: border-box; }
 .genre-ghost { position: absolute; inset: 0; z-index: 2; color: var(--muted); pointer-events: none; white-space: pre; overflow: visible; border: 1px solid transparent; }
-#suggest { position: fixed; z-index: 30; max-height: 180px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.28); }
+#suggest { position: fixed; z-index: 30; max-height: 180px; overflow: auto; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.28); }
 #suggest button { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; border-radius: 0; padding: 6px 8px; }
 #suggest button.on { background: var(--line); }
 .ghost-tail { color: var(--muted); }
@@ -336,7 +336,7 @@ body.arrange .block * { pointer-events: none; }
 }
 html[data-theme="light"] {
   color-scheme: light;
-  --bg: #f2f2f2; --text: #1c1c1c; --muted: #5e5e5e; --pane: #fff; --line: #c6c6c6;
+  --bg: #f2f2f2; --text: #1c1c1c; --muted: #5e5e5e; --pane: #f8f8f8; --line: #c6c6c6;
   --folder-tab: #d7a441; --folder: #e7b84a; --folder-front: #f6d78a; --folder-edge: #8a5a12;
   --bar: #e4e4e4; --btn-2: #dedede; --btn-2-text: #1c1c1c; --danger: #8d3a3a; --pick: #c98400;
   --search-bg: #fff; --search-edge: #c8c8c8;
@@ -351,6 +351,25 @@ html[data-theme="dark"] {
   --search-bg: #0c0c0c; --search-edge: #4a4a4a;
   --terminal-bg: #000; --terminal-text: #e6e6e6; --terminal-input: #151515;
 }
+.pane { overflow: auto; }
+.pane > .block:not(.grow) { flex-shrink: 0; }
+.pane > .block.grow { min-height: 90px; }
+.pane > [data-block="folders"] { min-height: 170px; }
+.pane > [data-block="preview"] { min-height: 155px; }
+.schedule-paused { font-weight: bold; border-inline-start: 4px solid var(--pick); padding-inline-start: 8px; }
+#schedule-rules p { white-space: pre-wrap; }
+@media (max-width: 760px) {
+  body { display: block; }
+  .top, .top.duplicates { display: flex; flex-direction: column; height: auto; padding-bottom: 12px; }
+  .top > .split-v { display: none; }
+  .pane { flex: none; overflow: visible; }
+  .pane > .block.grow { flex: 0 0 30vh !important; }
+  .pane > [data-block="folders"], .pane > [data-block="preview"] { min-height: 45vh; }
+  .top.duplicates #duplicates-panel { flex: 0 0 80vh; }
+  .block-split, .edge-split { visibility: hidden; }
+  .folder-toolbar { flex-wrap: wrap; }
+  #folder-navigation { flex-basis: 100%; }
+}
 </style>
 <script>
 var savedTheme = "__OUBI_THEME__";
@@ -360,7 +379,7 @@ if (savedTheme === "light" || savedTheme === "dark") document.documentElement.se
 <body>
 <header class="topbar">
   <div class="head-compute">
-    <span class="brand"><img src="/assets/oubi.svg" width="26" height="26" alt="">oubi</span>
+    <span class="brand" title="__OUBI_VERSION__"><img src="/assets/oubi.svg" width="26" height="26" alt="">__OUBI_NAME__</span>
     <div class="compute">
       <select id="compute-device" aria-label="Tagging device">
         <option value="cpu">CPU</option>
@@ -576,6 +595,8 @@ if (savedTheme === "light" || savedTheme === "dark") document.documentElement.se
     <button type="button" class="secondary schedule-close" id="schedule-close"><span aria-hidden="true">×</span></button>
   </div>
   <button type="button" id="schedule-add" aria-haspopup="dialog"></button>
+  <p id="schedule-invalid" role="alert" hidden></p>
+  <p data-schedule-text="489" class="detail"></p>
   <ul id="schedule-rules"></ul>
   <p id="schedule-error" role="alert" hidden></p>
 </dialog>
@@ -813,6 +834,11 @@ function showScheduleError(message = "", target = scheduleError) {
 
 function showSchedulePassword() {
   const encrypted = scheduleSource.value === "vault";
+  const folder = scheduleForm.elements.folder;
+  const hidden = encrypted && editingSchedule?.folder === null;
+  if (hidden) folder.value = "";
+  folder.disabled = hidden;
+  folder.placeholder = t(hidden ? 485 : 374);
   const hasPassword = encrypted && editingSchedule?.source === "vault";
   const password = scheduleForm.elements.password;
   password.disabled = !encrypted;
@@ -863,6 +889,9 @@ function renderScheduleProgress() {
 
 function renderSchedules() {
   renderScheduleEditor();
+  const invalid = scheduleData.invalid || [];
+  showScheduleError(invalid.length ? errorText(487).replace("{rules}", invalid.join(", ")) : "",
+                    document.getElementById("schedule-invalid"));
   const date = new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" });
   const entries = scheduleData.rules.map(rule => {
     const row = document.createElement("li");
@@ -873,11 +902,16 @@ function renderSchedules() {
     const actions = document.createElement("div");
     actions.className = "schedule-actions";
     const action = { tag: 1, duplicates: 264, both: 354 }[rule.action];
-    target.textContent = [t(rule.source === "vault" ? 350 : 349), "/" + rule.folder, rule.cron, t(action)].join(" · ");
+    const folder = rule.folder === null ? t(490) : "/" + rule.folder;
+    target.textContent = [t(rule.source === "vault" ? 350 : 349), folder, rule.cron, t(action)].join(" · ");
     result.textContent = rule.last_run
       ? [t(357), date.format(rule.last_run * 1000), rule.result === 333 ? "" : t(rule.result)].filter(Boolean).join(" · ")
       : t(358);
     if (rule.pending) result.textContent += " · " + t(359);
+    if (rule.blocked) {
+      result.classList.add("schedule-paused");
+      result.textContent += " · " + t(484);
+    }
     const active = rule.pending || rule.result === 333;
     if (rule.stopping) result.textContent += " · " + t(371);
     const reset = document.createElement("button");
@@ -899,12 +933,12 @@ function renderSchedules() {
     run.type = "button";
     run.className = active ? "danger" : "schedule-run";
     run.textContent = t(active ? 4 : 367);
-    run.disabled = rule.stopping;
+    run.disabled = rule.stopping || rule.blocked;
     run.onclick = async () => {
       if (changingSchedule) return;
       run.disabled = reset.disabled = edit.disabled = true;
       await submitSchedule({ operation: active ? "stop" : "run", id: rule.id });
-      run.disabled = rule.stopping;
+      run.disabled = rule.stopping || rule.blocked;
       reset.disabled = edit.disabled = active;
     };
     actions.append(reset, edit, run);
@@ -1269,6 +1303,7 @@ function clearImage(message, path = "") {
   document.getElementById("name").textContent = path ? fileName(path) : t(11);
   document.getElementById("who").textContent = "";
   tagText = "";
+  document.getElementById("tags").removeAttribute("title");
   document.getElementById("tags").textContent = message;
 }
 
@@ -1410,6 +1445,7 @@ function renderFolders() {
     button.append(folderIcon(folder), label);
     button.title = t(181);
     button.onclick = () => {
+      if (selected.has(folderLocation) && folderFiles.length && !window.confirm(t(491))) return;
       if (selected.delete(folderLocation)) {
         for (const child of folders) selected.add(child.path);
       }
@@ -1642,6 +1678,13 @@ function useVault(scope, folder) {
   if (scope === vaultScope) return;
   if (deleteDialog.open && !deleteBusy) deleteDialog.close();
   vaultScope = scope;
+  scheduleRevision++;
+  if (scheduleEditor.open) scheduleEditor.close();
+  editingSchedule = null;
+  scheduleForm.reset();
+  scheduleData = { rules: [], vault: false, tpm: false };
+  renderSchedules();
+  loadSchedules();
   scheduleGeneration = null;
   deletionStatus = null;
   closeDeletionMenu();
@@ -1677,7 +1720,7 @@ function useVault(scope, folder) {
   loadFolders();
 }
 
-async function changeVault(action, password) {
+async function changeVault(action, password, previousSession = "") {
   vaultBusy = true;
   vaultOpening = action === "unlock";
   renderVault();
@@ -1687,11 +1730,15 @@ async function changeVault(action, password) {
   try {
     const response = await fetch("/api/vault/" + action, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action === "unlock" ? { password } : {}),
+      body: JSON.stringify(previousSession ? { password, session: previousSession, end_previous: true } :
+        action === "unlock" ? { password } : {}),
     });
     const data = await response.json();
     if (!response.ok) {
       if (action === "unlock") {
+        if (data.code === 167 && data.session && !previousSession && window.confirm(t(486))) {
+          return await changeVault(action, password, data.session);
+        }
         vaultError.textContent = data.error || errorText(169);
         vaultError.hidden = false;
       } else {
@@ -1700,6 +1747,7 @@ async function changeVault(action, password) {
       return;
     }
     if (vaultDialog.open) vaultDialog.close();
+    if (previousSession) showNotice(t(492));
     statusShown = ++statusRequest;
     useVault(data.scope, data.folder);
   } catch {
@@ -2088,6 +2136,7 @@ async function showImage(root, path) {
   if (!data || previewRequest !== request) return;
   document.getElementById("who").textContent = (data.character || "").split("_").join(" ");
   tagText = data.text || "";
+  document.getElementById("tags").title = data.source ? t(data.source === "csv" ? 493 : 494) : "";
   if (data.revision !== request.revision) {
     clearImage(errorText(187), path);
     previewRequest = null;
@@ -2249,10 +2298,10 @@ async function tick() {
   statusShown = request;
   vaultToggle.hidden = !data.vault_enabled;
   useVault(data.vault_scope || "", data.vault_folder);
-  if (scheduleGeneration !== null && scheduleGeneration !== data.schedule_generation) {
+  const scheduleChanged = scheduleGeneration !== null && scheduleGeneration !== data.schedule_generation;
+  if (scheduleChanged) {
     workspaceMutation++;
     loadFolders();
-    loadGallery();
     if (appMode === "duplicates") loadDuplicatePage();
   }
   scheduleGeneration = data.schedule_generation;
@@ -2270,7 +2319,7 @@ async function tick() {
   deviceInput.value = [manualDevice, preferredGpu, "amd", "nvidia", "cpu"].find(device => readyDevices[device] === true);
   let step = data.step || t(7);
   if (data.phase === "download" && !data.job_running) {
-    if (data.model === "ready") step = t(23);
+    if (data.model === "ready") step = t(23) + (data.model_revision ? " · " + data.model_revision.slice(0, 12) : "");
     if (data.model === "downloading" && !data.detail) step = t(22);
   }
   const tagScan = data.tag_scan ? tagScanDisplay(data.tag_scan) : null;
@@ -2310,6 +2359,13 @@ async function tick() {
   document.getElementById("stop").disabled = !busy;
   document.getElementById("retry").hidden = data.model !== "error";
   if (jobFinished || scanFinished) loadFolders();
+  const refreshPreview = jobFinished || scanFinished || scheduleChanged;
+  if (refreshPreview) {
+    cancelPreviewRequest();
+    previewRevision = "";
+    vocab = [];
+    if (document.activeElement === document.getElementById("filter-query")) loadVocab();
+  }
   if (appMode === "duplicates") {
     const searchingDuplicates = busy && data.job_mode === "duplicates";
     if (duplicateSearching !== searchingDuplicates) {
@@ -2317,9 +2373,10 @@ async function tick() {
       renderDuplicatePage();
     }
     if (jobFinished) loadDuplicatePage(data.phase === "duplicates" ? 0 : duplicatePage?.index || 0);
-  } else if (jobFinished && !workPreview && (!jobChanged || appMode === "gallery")) loadGallery();
-  else if ((galleryMessage === 204 && (!scan || scan.stage === "done")) ||
-           (scanFinished && vaultScope && selected.size && !pinned.length)) loadGallery();
+  } else if (refreshPreview || (galleryMessage === 204 && (!scan || scan.stage === "done"))) {
+    loadGallery();
+    if (!workPreview && folderPreview) renderGallery();
+  }
   recountFolders.disabled = recountPending || data.deletions?.busy || (busy && data.job_mode !== "plan") || Boolean(scan && scan.stage !== "done");
   wasBusy = !!busy;
   workFile = data.preview_file || "";
@@ -2481,6 +2538,7 @@ function showNotice(message = "") {
 
 async function start(mode) {
   showNotice();
+  if (mode === "duplicates" && duplicatePage?.count && !window.confirm(t(489))) return;
   const scope = vaultScope;
   if (["sort", "plan", "all"].includes(mode) && !await flushGenres()) return;
   if (vaultScope !== scope) return;
@@ -2536,9 +2594,19 @@ recountFolders.onclick = async () => {
 
 function paintPanes() {
   const top = document.querySelector(".top");
-  if (panes.left == null) return;
-  top.style.gridTemplateColumns = panes.left + "px 8px " + panes.mid + "px 8px " + panes.right + "px";
+  if (panes.left == null) {
+    top.style.gridTemplateColumns = "";
+    return;
+  }
+  const sizes = [panes.left, panes.mid, panes.right];
+  const available = Math.max(0, top.clientWidth - 32);
+  const floor = Math.min(205, available / 3);
+  const ratio = available / sizes.reduce((a, b) => a + b);
+  const excess = sizes.map(width => Math.max(0, ratio * width - floor));
+  const scale = (available - 3 * floor) / (excess.reduce((a, b) => a + b) || 1);
+  top.style.gridTemplateColumns = excess.map(width => (floor + scale * width) + "px").join(" 8px ");
 }
+window.addEventListener("resize", paintPanes);
 
 function dragSplit(which, event) {
   if (event.button !== undefined && event.button !== 0) return;
@@ -2564,14 +2632,14 @@ function dragSplit(which, event) {
   function move(ev) {
     if (which === "left") {
       const pair = start.left + start.mid;
-      const floor = Math.min(96, pair / 2);
+      const floor = Math.min(205, pair / 2);
       const next = Math.min(pair - floor, Math.max(floor, start.left + ev.clientX - start.x));
       panes.left = next;
       panes.mid = pair - next;
       panes.right = start.right;
     } else if (which === "mid") {
       const pair = start.mid + start.right;
-      const floor = Math.min(96, pair / 2);
+      const floor = Math.min(205, pair / 2);
       const next = Math.min(pair - floor, Math.max(floor, start.mid + ev.clientX - start.x));
       panes.left = start.left;
       panes.mid = next;
@@ -2674,8 +2742,10 @@ function applyLayout() {
     panes.left = layout.left;
     panes.mid = layout.mid;
     panes.right = layout.right;
-    paintPanes();
+  } else {
+    panes.left = panes.mid = panes.right = null;
   }
+  paintPanes();
   fitSplits();
 }
 
@@ -3556,6 +3626,9 @@ scheduleForm.onsubmit = async event => {
   event.preventDefault();
   if (changingSchedule) return;
   const fields = Object.fromEntries(new FormData(scheduleForm));
+  if (scheduleForm.elements.folder.disabled) fields.folder = null;
+  if (fields.folder && fields.folder !== fields.folder.trim() &&
+      !window.confirm(t(488).replace("{folder}", JSON.stringify(fields.folder)))) return;
   scheduleForm.elements.password.value = "";
   const operation = editingSchedule ? "edit" : "add";
   scheduleSave.disabled = scheduleEditorClose.disabled = true;

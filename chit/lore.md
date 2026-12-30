@@ -1,7 +1,8 @@
 ## Required Behavior
 
-- Keep the Ubuntu refresh input mounted on the package upgrade step of both runtime images. Friday releases change its cache key only in the build checkout.
+- Keep the Ubuntu refresh input mounted on the package upgrade step of every Ubuntu build and runtime stage. Friday releases change its cache key only in the build checkout.
 - Reserve a distinct directory for each series, keep the most restrictive page rating and never overwrite existing pages.
+- Keep moved CSV records in the source workspace because they can be the only copy of the categorized tags.
 - Preserve moved sidecars in the source workspace when TXT export is off so a move to external storage cannot expose private tags.
 - Verify file contents when resuming vault removals because timestamps and sizes can survive replacement and inode numbers change on remount.
 - Keep the container source mount at `/images` unless the same change migrates existing `tags.csv` and `sorted.txt` paths, which store absolute container paths.
@@ -18,6 +19,8 @@
 - In the web interface, show the GPU bundle and its estimated download size in the shared terminal before starting a download. Accept `y` or `n` there for the specific pending installation or removal request.
 - Protect GPU runtime packages while a job uses them and retain a shared CUDA build while another card remains configured for it.
 - Read and write image tag sidecars only in the image directory's `tags/` subfolder, using the full image filename plus `.txt` to distinguish images with the same stem.
+- Recover recorded file and tag changes before the next write. Keep both versions when an unrelated replacement occupies the original path.
+- Keep manual and scheduled inference on the model revision verified at startup so a later download cannot change an active job.
 - Treat an existing TXT sidecar as complete even without a matching CSV row so manual and scheduled jobs skip older libraries. Use the CSV alone in `--no-txt` mode and retag explicitly with `--force`.
 - Image deletion applies only to the confirmed file revision in its original workspace and removes only that image's tag sidecar and index entries.
 - Deleting an image from its browser tile works even when its contents cannot be decoded.
@@ -55,6 +58,8 @@
 - Enable vault controls at startup when `/crypt/vault.cryptomator` is present. The container path is fixed so operators only configure the host bind mount.
 - Return vault unlock errors to the requesting browser with the failed stage and a concise Cryptomator or FUSE diagnostic, redacting the submitted password.
 - Open the Cryptomator password form outside the native modal top layer so browser password managers can display their inline autofill controls.
+- Retain the previous duplicate list on an incomplete search so unreadable files cannot erase pending reviews.
+- Hide vault schedule paths outside the owning browser session and retain a hidden path unchanged on edits.
 - Run scheduled jobs in a separate workspace context. A scheduled vault mount waits for the manual session to close and never grants browser access to the unlocked vault.
 - Protect scheduled Cryptomator passwords with both TPM 2.0 and an automatically generated host key. Deletion decisions remain manual.
 - Give the TPM service the device under its root ownership so scheduled unlock works with a `0600` host TPM without changing host permissions.

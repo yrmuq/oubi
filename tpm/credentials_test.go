@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +14,25 @@ import (
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
+
+func TestTransientTPMFailureAfterOpen(t *testing.T) {
+	store := credentialStore{
+		keyPath: filepath.Join(t.TempDir(), "key"),
+		openTPM: func() (transport.TPMCloser, error) {
+			client, device := net.Pipe()
+			device.Close()
+			return transport.FromReadWriteCloser(client), nil
+		},
+	}
+	got := store.handle(request{Operation: "encrypt", ID: strings.Repeat("a", 32), Value: "fixture"})
+	if got.Error != "unavailable" {
+		t.Fatalf("device failure reported as %q", got.Error)
+	}
+	if !errors.Is(tpmOperationError(io.ErrUnexpectedEOF), errTPMUnavailable) ||
+		errors.Is(tpmOperationError(tpm2.TPMRCPolicyFail), errTPMUnavailable) {
+		t.Fatal("expected transport errors and policy failures to be distinguished")
+	}
+}
 
 func TestHostKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")

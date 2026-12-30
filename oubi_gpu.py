@@ -1,5 +1,6 @@
 """Install and verify an optional GPU Python environment in the data volume."""
 
+import hashlib
 import json
 import os
 import platform
@@ -46,20 +47,25 @@ class GpuRuntime:
         self.install = {"state": "idle"}
         self.notify = None
         self.users = {}
+        # A new dependency set gets its own directory, leaving previous installations intact.
+        versions = hashlib.sha256()
+        for path in (Path(REQUIREMENTS), Path(SHARED_CONSTRAINTS), DEPENDENCIES / "pip.txt"):
+            versions.update(path.read_bytes() + b"\0")
+        self.package_version = versions.hexdigest()[:16]
 
     def _marker(self, target, gpu):
         name = f"gpu-name-{gpu}" if gpu else "gpu-name"
         return self.environment(target) / name
 
     def wheel_environment(self, name, vision):
-        return self.root / f"{name}-vision{vision.split('+')[0]}-{sys.implementation.cache_tag}"
+        return self.root / f"{name}-vision{vision.split('+')[0]}-{self.package_version}-{sys.implementation.cache_tag}"
 
     def installed(self, target, gpu=None):
         try:
             if not (self.environment(target) / "bin/python").is_file():
                 return ""
             return self._marker(target, gpu).read_text().strip()
-        except OSError:
+        except (OSError, UnicodeError):
             return ""
 
     def python_for(self, target, gpu=None):
@@ -110,7 +116,11 @@ class GpuRuntime:
             self.notify = notify
             self.install = {"state": "installing", "arch": target, "gpu": gpu,
                             "expected": self.download_size(target), "downloaded": 0, "stage": 146}
-        threading.Thread(target=self._install, args=(target, gpu), daemon=True).start()
+        try:
+            threading.Thread(target=self._install, args=(target, gpu), daemon=True).start()
+        except RuntimeError as error:
+            self._update(state="error", error=self.install_error)
+            raise GpuError(self.install_error) from error
 
     def launch_uninstall(self, target, gpu, *, notify):
         with self.lock:

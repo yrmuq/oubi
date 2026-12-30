@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from oubi_files import sidecar_path
+from oubi_files import recover_operations, sidecar_path
 from oubi_migration import MigrationError, migrate, migration_options, move_into_empty_path
 from oubi_web import App, Workspace
 
@@ -155,6 +155,58 @@ class MigrationTests(unittest.TestCase):
             migration_options(self.workspace, {"source": "../outside", "recursive": True,
                                                "destination": None, "order": "modified"})
         self.assertEqual(raised.exception.code, 397)
+
+    def test_explicit_quarter_or_descendant_is_not_a_destination(self):
+        image = self.image("loose.jpg", 4)
+        destination = self.root / "2024-Q2" / "Trip"
+        destination.mkdir(parents=True)
+        for path in (destination, destination.parent):
+            with self.subTest(path=path), self.assertRaises(MigrationError) as raised:
+                migration_options(self.workspace, {"source": "Album", "recursive": False, "order": "modified",
+                                                   "destination": str(path.relative_to(self.root))})
+            self.assertEqual(raised.exception.code, 461)
+            with self.assertRaises(MigrationError):
+                self.run_migration(destination=path)
+        self.assertTrue(image.is_file())
+
+    def test_conflicting_csv_and_history_records_are_preserved_separately(self):
+        image = self.image("new.jpg", 4)
+        index = Path(self.workspace.csv)
+        history = Path(self.workspace.sorted_list)
+        target = self.source / "2025-Q2/new.jpg"
+        stale = target.relative_to(self.root)
+        index.write_text(f"file,general\n{image},new\n{stale},stale\n", encoding="utf-8-sig")
+        history.write_text(f"{target}\n")
+        self.run_migration()
+        self.assertEqual(index.read_text(), f"file,general\n{target},new\n")
+        self.assertEqual(history.read_text(), "")
+        archive, = (index.parent / "moved-tags").iterdir()
+        self.assertEqual((archive / "tags.csv").read_text(), f"file,general\n{stale},stale\n")
+        self.assertEqual((archive / "sorted.txt").read_text(), f"{target}\n")
+
+    def test_recover_moves_after_crash_before_index_commit(self):
+        image = self.image("file.jpg", 4, tagged=True)
+        child = self.image("Subfolder/also.jpg", 4, tagged=True)
+        index = Path(self.workspace.csv)
+        original = f"file,general\n{image},moon\n{child},stars\n"
+        index.write_text(original)
+        rename = Path.rename
+
+        def crash(path, destination):
+            if path == index:
+                raise SystemExit
+            return rename(path, destination)
+
+        with patch.object(Path, "rename", crash), self.assertRaises(SystemExit):
+            self.run_migration(recursive=True)
+        self.assertFalse(image.exists())
+        self.assertFalse(child.exists())
+        self.assertTrue(recover_operations(self.workspace))
+        self.assertFalse(recover_operations(self.workspace))
+        self.assertEqual(index.read_text(), original)
+        for path in image, child:
+            self.assertTrue(path.is_file())
+            self.assertEqual(sidecar_path(path).read_text(), "moon")
 
     def test_legacy_year_request_requires_a_page_refresh(self):
         with self.assertRaises(MigrationError) as raised:

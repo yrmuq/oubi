@@ -46,6 +46,18 @@ def mount_diagnostic(log, password):
     return detail[:1000]
 
 
+def encoded_password(password):
+    if not isinstance(password, str) or not password or any(char in password for char in "\r\n\0"):
+        raise VaultError(165)
+    try:
+        encoded = password.encode("utf-8")
+    except UnicodeError as error:
+        raise VaultError(165) from error
+    if len(encoded) > 4096:
+        raise VaultError(165)
+    return encoded
+
+
 class Vault:
     def __init__(self, path=None, mount=VAULT_MOUNT):
         self.path = default_vault_path() if path is None else Path(path)
@@ -57,6 +69,9 @@ class Vault:
         self.app = None
         self.review_identity = None
         self.review_backlogs = {}
+        self.pending_close = None
+        self.session = ""
+        self._confirmation = None
 
     def owns(self, token):
         owner, process = self.token, self.process
@@ -92,22 +107,51 @@ class Vault:
             raise VaultError(170, detail)
         if process and process.poll() is None:
             process.kill()
-            process.wait()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired as error:
+                raise VaultError(170) from error
+
+    def retry_close(self):
+        if self.pending_close is not None:
+            try:
+                self.pending_close.close()
+            except (OSError, VaultError) as error:
+                raise VaultError(344) from error
+            self.pending_close = None
+
+    def manual_session_active(self):
+        if self.process is None:
+            return False
+        if self.token and self.process.poll() is None and self.is_mounted():
+            return True
+        if self.app is not None and self.app.status()["job_running"]:
+            return True
+        self.close()
+        return False
+
+    def _proof(self, encoded):
+        return hashlib.pbkdf2_hmac("sha256", encoded, bytes.fromhex(self.session), 600_000)
+
+    def end_previous(self, session, password):
+        # A lost cookie can authorize closing this exact mount only, never taking ownership.
+        if not self.session or session != self.session or self._confirmation is None:
+            raise VaultError(172)
+        if not secrets.compare_digest(self._confirmation, self._proof(encoded_password(password))):
+            raise VaultError(164)
+        if self.app is not None and self.app.status()["job_running"]:
+            raise VaultError(173)
+        self.close()
 
     def unlock(self, password):
         if not self.path:
             raise VaultError(166)
-        if self.process is not None and self.process.poll() is None and self.is_mounted():
+        if self.manual_session_active():
             raise VaultError(167)
-        if not isinstance(password, str) or not password or any(char in password for char in "\r\n\0"):
-            raise VaultError(165)
-        try:
-            encoded = password.encode("utf-8")
-        except UnicodeError as error:
-            raise VaultError(165) from error
-        if len(encoded) > 4096:
-            raise VaultError(165)
+        encoded = encoded_password(password)
         self.close()
+        if self.is_mounted():
+            raise VaultError(245, path=self.mount)
         config = self.path / VAULT_CONFIG
         try:
             if not config.is_file():
@@ -140,6 +184,8 @@ class Vault:
                     if self.is_mounted():
                         self.token = secrets.token_urlsafe(32)
                         self.scope = secrets.token_hex(16)
+                        self.session = secrets.token_hex(16)
+                        self._confirmation = self._proof(encoded)
                         self.review_identity = identity
                         return
                     time.sleep(0.05)
@@ -169,6 +215,7 @@ class Vault:
         app.resume_duplicate_reviews(self.review_backlogs.pop(self.review_identity, []), mounted)
 
     def close(self):
+        self.retry_close()
         app = self.app
         if app is not None:
             reviews = app.pause_duplicate_reviews()
@@ -188,5 +235,6 @@ class Vault:
             if reviews:
                 self.review_backlogs[self.review_identity] = reviews
         self.review_identity = None
-        self.token = self.scope = ""
+        self.token = self.scope = self.session = ""
+        self._confirmation = None
         self.app = self.process = None

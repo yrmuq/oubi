@@ -94,7 +94,7 @@ class NvidiaRuntime(GpuRuntime):
 
     def environment(self, build):
         wheels = GPU_WHEELS["nvidia"][build]
-        return self.wheel_environment(f"{build}-torch{wheels['torch']}-{sys.implementation.cache_tag}",
+        return self.wheel_environment(f"{build}-torch{wheels['torch']}",
                                       f"{wheels['torchvision']}+{build}")
 
     def requirements(self, build):

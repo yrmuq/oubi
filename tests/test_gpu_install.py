@@ -12,6 +12,23 @@ SECOND = "GPU-22222222-2222-2222-2222-222222222222"
 
 
 class GpuPlatformTests(unittest.TestCase):
+    def test_changed_constraints_leave_working_install_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            import pathlib
+            shared = pathlib.Path(directory) / "shared.txt"
+            with patch("oubi_gpu.SHARED_CONSTRAINTS", str(shared)):
+                shared.write_text("transformers==1")
+                first = NvidiaRuntime(directory)
+                location = first.environment("cu126")
+                (location / "bin").mkdir(parents=True)
+                (location / "bin/python").touch()
+                first._marker("cu126", FIRST).write_text("card")
+                shared.write_text("transformers==2")
+                second = NvidiaRuntime(directory)
+                self.assertNotEqual(second.environment("cu126"), location)
+                self.assertFalse(second.installed("cu126", FIRST))
+                self.assertEqual(first.installed("cu126", FIRST), "card")
+
     def test_supported_platform_does_not_depend_on_python_312(self):
         runtime = GpuRuntime("/data/gpu")
         with patch("oubi_gpu.platform.system", return_value="Linux"), \
@@ -23,6 +40,15 @@ class GpuPlatformTests(unittest.TestCase):
 
 
 class GpuInstallTests(unittest.TestCase):
+    def test_install_can_be_retried_after_thread_start_failure(self):
+        runtime = self.app.nvidia
+        with patch("oubi_gpu.threading.Thread.start", side_effect=RuntimeError), self.assertRaises(GpuError):
+            runtime.launch_install("cu130", FIRST)
+        self.assertEqual(runtime.installation_status()["state"], "error")
+        with patch("oubi_gpu.threading.Thread.start") as start:
+            runtime.launch_install("cu130", FIRST)
+            start.assert_called_once()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

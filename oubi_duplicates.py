@@ -281,6 +281,9 @@ def scan_duplicates(store, workspace, folders, cancelled, progress, report_error
             entries.append(entry)
             progress(273, done, len(candidates))
 
+        if len(entries) != len(candidates):
+            # A failed scan must not replace the last complete review queue.
+            raise DuplicateError(435, count=len(candidates) - len(entries))
         progress(274, 0, None)
         connection.executemany("INSERT OR REPLACE INTO images VALUES (?, ?, ?, ?, ?, ?)", entries)
         connection.execute("DELETE FROM pairs")

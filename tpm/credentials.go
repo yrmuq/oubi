@@ -42,6 +42,15 @@ type credential struct {
 	Payload []byte `json:"payload"`
 }
 
+// Only a rejected credential should disable a schedule. Device and transport failures can be retried.
+func tpmOperationError(err error) error {
+	if errors.Is(err, tpm2.TPMRCPolicyFail) || errors.Is(err, tpm2.TPMRCIntegrity) ||
+		errors.Is(err, tpm2.TPMRCBinding) || errors.Is(err, tpm2.TPMRCValue) || errors.Is(err, tpm2.TPMRCSize) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", errTPMUnavailable, err)
+}
+
 func createKey(path string) error {
 	keyFile, err := os.CreateTemp(filepath.Dir(path), ".host-key-*")
 	if err != nil {
@@ -129,15 +138,15 @@ func (store credentialStore) encrypt(id, password string) (string, error) {
 	}
 	policy, closePolicy, err := tpm2.PolicySession(t, tpm2.TPMAlgSHA256, 16)
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	defer closePolicy()
 	if _, err := (&tpm2.PolicyPCR{PolicySession: policy.Handle(), Pcrs: pcrSelection}).Execute(t); err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	digest, err := (&tpm2.PolicyGetDigest{PolicySession: policy.Handle()}).Execute(t)
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 
 	secret := make([]byte, 32)
@@ -160,7 +169,7 @@ func (store credentialStore) encrypt(id, password string) (string, error) {
 		}),
 	}).Execute(t)
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	gcm, err := store.cipher(host, secret, id)
 	if err != nil {
@@ -222,7 +231,7 @@ func (store credentialStore) decrypt(id, encoded string) (string, error) {
 		InPublic:     *public, InPrivate: *private,
 	}).Execute(t)
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	defer (&tpm2.FlushContext{FlushHandle: loaded.ObjectHandle}).Execute(t)
 
@@ -230,17 +239,17 @@ func (store credentialStore) decrypt(id, encoded string) (string, error) {
 	policy, closePolicy, err := tpm2.PolicySession(t, tpm2.TPMAlgSHA256, 16, salt,
 		tpm2.AESEncryption(128, tpm2.EncryptOut))
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	defer closePolicy()
 	if _, err := (&tpm2.PolicyPCR{PolicySession: policy.Handle(), Pcrs: pcrSelection}).Execute(t); err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	unsealed, err := (&tpm2.Unseal{
 		ItemHandle: tpm2.AuthHandle{Handle: loaded.ObjectHandle, Name: loaded.Name, Auth: policy},
 	}).Execute(t)
 	if err != nil {
-		return "", err
+		return "", tpmOperationError(err)
 	}
 	defer clear(unsealed.OutData.Buffer)
 	gcm, err := store.cipher(host, unsealed.OutData.Buffer, id)
@@ -265,7 +274,7 @@ func (store credentialStore) storageKey() (transport.TPMCloser, *tpm2.CreatePrim
 	}).Execute(t)
 	if err != nil {
 		t.Close()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%w: %v", errTPMUnavailable, err)
 	}
 	return t, primary, nil
 }

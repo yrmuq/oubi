@@ -25,19 +25,22 @@ from uuid import uuid4
 from oubi_cryptomator import COOKIE_NAME, Vault, VaultError
 from oubi_files import (IMAGE_EXTS, JPEG_XL_SUFFIX, WORKSPACE_METADATA_DIR, ImageChangedError, delete_source_images,
                         atomic_text, content_revision, direct_image_files, image_files, image_revision, indexed_image_path,
-                        is_workspace_metadata, sidecar_path, source_image_path)
+                        is_workspace_metadata, recover_operations, sidecar_path, source_image_path)
 from oubi_duplicates import DATABASE_NAME, DuplicateError, DuplicateStore, duplicate_file, scan_duplicates
-from oubi_index import TAG_COLUMNS, CHANGE_EVENT, DIRTY_NAME, INDEX_NAME, VaultIndex, folder_sidecars, image_metadata, read_metadata, relative_path
-from oubi_migration import MigrationError, migrate, migration_folder, migration_options
+from oubi_index import (TAG_COLUMNS, CHANGE_EVENT, DIRTY_NAME, INDEX_NAME, VaultIndex, csv_only,
+                        folder_sidecars, image_metadata, read_metadata, relative_path)
+from oubi_migration import QUARTER_FOLDER, MigrationError, migrate, migration_folder, migration_options
 from oubi_gpu import GPU_BUSY_STATES, GpuError
 from oubi_nvidia import NvidiaRuntime
 from oubi_rocm import RocmRuntime
 from oubi_schedule import ScheduleError, Schedules, tpm_available, tpm_service_configured
 from oubi_thumbnails import VaultThumbnails, render_jpeg_xl_for_browser, render_thumbnail
-from tag_folder import DEFAULT_MODEL
+from tag_folder import DEFAULT_MODEL, recover_tags
 
 # ===== SETTINGS =====
 HERE = Path(__file__).resolve().parent
+VERSION = (HERE / "VERSION").read_text(encoding="ascii").strip()
+DEV = "-dev." in VERSION
 IMAGES = "/images"
 OUTPUT = "/output"
 CSV_PATH = "/data/tags.csv"
@@ -119,6 +122,8 @@ def page_bytes(items, theme="auto", genres=None, layout=None, lang="en", catalog
     lang_payload = json.dumps(catalogs or {}, ensure_ascii=False).replace("<", "\\u003c")
     html = PAGE_PATH.read_text(encoding="utf-8")
     values = {
+        "__OUBI_NAME__": "oubi dev" if DEV else "oubi",
+        "__OUBI_VERSION__": VERSION,
         "__OUBI_VAULT_HIDDEN__": "" if vault_enabled else " hidden",
         "__OUBI_VAULT_SCOPE__": json.dumps(vault_scope),
         "FOLDERS_JSON": payload, "__OUBI_THEME__": chosen, "__OUBI_GENRES__": genre_payload,
@@ -226,7 +231,7 @@ def read_language_choice(path=None):
     path = LANG_PATH if path is None else path
     try:
         saved = Path(path).read_text(encoding="utf-8").strip().lower()
-    except OSError:
+    except (OSError, UnicodeError):
         saved = ""
     return saved if saved in LANG_CHOICES else "auto"
 
@@ -287,7 +292,7 @@ def gpu_transfer_text(transfer, downloaded, expected, language):
 def read_genres(path=GENRES_PATH):
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeError):
         lines = None
     if lines is not None:
         picked = [line.strip()[:80] for line in lines[:MAX_GENRES]]
@@ -316,7 +321,7 @@ def write_genres(values, path=GENRES_PATH):
 def read_theme(path=THEME_PATH):
     try:
         value = Path(path).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return "auto"
     return value if value in THEMES else "auto"
 
@@ -388,7 +393,7 @@ def clean_heights(value):
 def read_layout(path=LAYOUT_PATH):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -444,6 +449,7 @@ def images_with_tag(tag, path=CSV_PATH, root=IMAGES):
 
 def selected_tags(folders, path, root, exclude):
     base = Path(root).resolve()
+    prefer_table = csv_only()
     sources = [resolve_source_folder(base, folder, exclude)[0] for folder in folders]
     rows = {}
     if Path(path).is_file():
@@ -465,7 +471,7 @@ def selected_tags(folders, path, root, exclude):
             row = rows.get(name, {})
             tags = [tag.strip() for key in TAG_COLUMNS for tag in (row.get(key) or "").split(",")]
             sidecar = sidecar_path(image)
-            if not sidecar.parent.is_symlink() and not sidecar.is_symlink() and sidecar.is_file():
+            if not (prefer_table and row) and not sidecar.parent.is_symlink() and not sidecar.is_symlink() and sidecar.is_file():
                 tags.extend(sidecar.read_text(encoding="utf-8", errors="replace").split(","))
             yield name, [tag.strip() for tag in tags if tag.strip()]
 
@@ -509,11 +515,11 @@ def load_sorted_paths(path=SORTED_LIST, *, cancelled=None):
     file = Path(path)
     if not file.is_file():
         return found
-    with file.open(encoding="utf-8", errors="replace") as handle:
+    with file.open(encoding="utf-8-sig", errors="replace") as handle:
         for line in handle:
             if cancelled and cancelled():
                 break
-            line = line.strip()
+            line = line.rstrip("\r\n")
             if line:
                 found.add(line)
     return found
@@ -527,14 +533,14 @@ def load_csv_paths(path=CSV_PATH, *, cancelled=None):
     import csv
     csv.field_size_limit(10**9)
     try:
-        handle = file.open(encoding="utf-8", errors="replace")
+        handle = file.open(encoding="utf-8-sig", errors="replace", newline="")
     except OSError:
         return found
     try:
         for row in csv.DictReader(handle):
             if cancelled and cancelled():
                 break
-            name = (row.get("file") or "").strip()
+            name = row.get("file") or ""
             if name:
                 found.add(name)
     except (OSError, csv.Error):
@@ -681,8 +687,8 @@ def folder_paths(root, directory, exclude):
 
 def source_folders(root=IMAGES, *, directory="", csv=CSV_PATH, sorted_list=SORTED_LIST,
                    exclude=None, cancelled=None, progress=None, include_descendants=False,
-                   visit_folder=None, index_image=None):
-    if visit_folder is not None:
+                   visit_folder=None, index_image=None, collect_path=None):
+    if visit_folder is not None or include_descendants:
         _, relative = resolve_source_folder(root, directory, exclude)
         names = [relative]
     else:
@@ -707,13 +713,15 @@ def source_folders(root=IMAGES, *, directory="", csv=CSV_PATH, sorted_list=SORTE
             images = []
             try:
                 for image in image_files(base / name, exclude, cancelled=cancelled, visit=visit_folder,
-                                         onerror=scan_error if visit_folder else None):
+                                         onerror=scan_error if visit_folder or include_descendants else None):
                     images.append(image)
+                    if collect_path is not None:
+                        collect_path(image.relative_to(base).as_posix())
                     if progress is not None:
                         total += 1
                         progress("discover", total)
             except OSError:
-                if visit_folder is not None:
+                if visit_folder is not None or include_descendants:
                     raise
             yield name, images
 
@@ -897,7 +905,7 @@ def character_index(path=CSV_PATH, root=IMAGES, *, cache=None, encrypted=False):
     rows = {}
     base = Path(root).resolve() if encrypted else None
     try:
-        handle = file.open(encoding="utf-8", errors="replace")
+        handle = file.open(encoding="utf-8-sig", errors="replace", newline="")
     except OSError:
         return {}
     try:
@@ -930,15 +938,14 @@ def image_characters(image, root, csv, *, encrypted, cache):
 def read_info(rel, *, root=IMAGES, csv=CSV_PATH, encrypted=False, cache=None):
     base = Path(root).resolve()
     image = resolve_under(base, rel)
-    text = ""
-    txt = sidecar_path(image)
-    if txt.is_file() and (base in txt.resolve().parents or txt.resolve() == base):
-        text = txt.read_text(encoding="utf-8", errors="replace")[:4000]
     index = character_index(csv, root, cache=cache, encrypted=encrypted)
     characters, details = index.get(str(image), ("", ""))
-    if not text:
-        text = details
-    return {"text": text, "character": first_character(characters)}
+    text = ""
+    txt = sidecar_path(image)
+    if not (csv_only() and str(image) in index) and txt.is_file() and not txt.is_symlink() and not txt.parent.is_symlink():
+        text = txt.read_text(encoding="utf-8", errors="replace")[:4000].strip()
+    return {"text": text or details, "character": first_character(characters),
+            "source": "txt" if text else "csv" if str(image) in index else ""}
 
 
 def parse_progress(line):
@@ -976,7 +983,7 @@ def parse_progress(line):
 
 
 def flag_on(value):
-    return str(value or "").strip() in {"1", "true", "TRUE", "yes", "YES"}
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
 
 
 def reject_reason(model_state, job_running, mode, *, language=None):
@@ -994,7 +1001,7 @@ def preflight(mode, *, language=None, workspace=None, output=None):
     output = output or workspace.output
     if mode in {"tag", "all"} and not os.path.isdir(workspace.images):
         return error_text(35, language=language)
-    batch = os.environ.get("OUBI_BATCH_SIZE", "1")
+    batch = os.environ.get("OUBI_BATCH_SIZE", "").strip() or "1"
     if mode in {"tag", "all"} and (not batch.isdigit() or int(batch) < 1):
         return error_text(36, language=language)
     if mode in {"sort", "plan", "all"} and not os.path.isdir(output) and output != workspace.excluded:
@@ -1014,11 +1021,11 @@ def tag_command(folders, *, device="cpu", architecture=None, gpu=None, python=No
         str(HERE / "tag_folder.py"),
         *folders,
         "--model",
-        os.environ.get("OUBI_MODEL", DEFAULT_MODEL),
+        os.environ.get("OUBI_MODEL", "").strip() or DEFAULT_MODEL,
         "--csv",
         workspace.csv,
         "--batch-size",
-        os.environ.get("OUBI_BATCH_SIZE", "1"),
+        os.environ.get("OUBI_BATCH_SIZE", "").strip() or "1",
         "--device",
         device,
     ]
@@ -1091,6 +1098,7 @@ class App:
         self.gpu_prompt = None
         self.lines = []
         self.model_state = "downloading"
+        self.model_revision = None
         self.job_running = False
         self.migration = None
         self.migration_worker = None
@@ -1118,7 +1126,12 @@ class App:
         if self.workspace is not None:
             catalog = VaultIndex(self.workspace)
             try:
-                reason = catalog.restore()
+                recovered = self._recover_library()
+                if recovered:
+                    catalog.mark_dirty()
+                reason = "interrupted" if recovered else catalog.restore()
+            except (ValueError, csv.Error):
+                self.note(error_text(444))
             except (OSError, sqlite3.Error, AttributeError) as error:
                 self.note(error_text(262, error=error))
             else:
@@ -1129,10 +1142,24 @@ class App:
             if self.catalog is not None:
                 try:
                     catalog.add_missing_root_images(workspace)
-                except (OSError, sqlite3.Error, AttributeError) as error:
+                except (OSError, sqlite3.Error, AttributeError, csv.Error, ValueError) as error:
                     self.note(error_text(208) + " " + str(error))
             else:
                 catalog.db.close()
+
+    def _recover_library(self):
+        workspace = self.paths
+        recovered = recover_operations(workspace)
+        recovered = recover_tags(workspace) or recovered
+        if recovered:
+            with self.index_guard:
+                if self.catalog is not None:
+                    self.catalog.mark_dirty()
+                    self.close_catalog()
+                self.character_cache.clear()
+                with self.lock:
+                    self._invalidate_folders()
+        return recovered
 
     def _append_line(self, line):
         self.lines.append(line)
@@ -1385,7 +1412,12 @@ class App:
             self.scan_progress = {"id": scan_id, "stage": "discover", "done": 0, "total": None}
             worker = threading.Thread(target=self._count_folders, args=(cancel, scan_id), daemon=True)
             self.folder_scan = (cancel, worker)
-            worker.start()
+            try:
+                worker.start()
+            except RuntimeError:
+                self.folder_scan = self.scan_progress = None
+                self._append_line(error_text(436))
+                return False
             return True
 
     def stop_folder_count(self):
@@ -1663,6 +1695,7 @@ class App:
 
     def _remove_images(self, files, *, validate_keep=None):
         workspace = self.paths
+        self._recover_library()
         catalog = self.catalog
 
         def before_commit():
@@ -1674,7 +1707,7 @@ class App:
 
         cleanup_pending = delete_source_images(workspace.images, files, index=workspace.csv,
                                                sorted_list=workspace.sorted_list, excluded=workspace.excluded,
-                                               before_commit=before_commit)
+                                               before_commit=before_commit, final_check=validate_keep)
         relatives = [Path(relative).as_posix() for relative, _ in files]
         cache = self.thumbnails or VaultThumbnails(Path(workspace.csv).parent)
         thumbnail_errors = []
@@ -1726,11 +1759,11 @@ class App:
                         with suppress(OSError):
                             self.thumbnails.remove(name)
                         continue
-                    tagged, modified, character, details, terms = image_metadata(image, tags.get(name))
+                    tagged, modified, character, details, terms, source = image_metadata(image, tags.get(name))
                     for parent in Path(name).parents:
                         if parent.parts:
                             catalog.add_folder(parent.as_posix())
-                    catalog.set_image(name, tagged, name in sorted_paths, modified, character, details, terms)
+                    catalog.set_image(name, tagged, name in sorted_paths, modified, character, details, terms, source)
             self._save_catalog(catalog)
 
     def _count_folders(self, cancel, scan_id):
@@ -1770,14 +1803,22 @@ class App:
                         tag_folder = image.parent
                         sidecars = folder_sidecars(tag_folder)
                     name = image.relative_to(base).as_posix()
-                    tagged, modified, character, details, terms = image_metadata(image, tags.get(name), sidecars=sidecars)
+                    tagged, modified, character, details, terms, source = image_metadata(image, tags.get(name), sidecars=sidecars)
                     laid = name in sorted_paths
-                    catalog.set_image(name, tagged, laid, modified, character, details, terms)
+                    catalog.set_image(name, tagged, laid, modified, character, details, terms, source)
                     return tagged, laid
 
+            previews = VaultThumbnails(Path(paths.csv).parent)
+            cached = [] if catalog is None and previews.root.is_dir() else None
             found = source_folders(paths.images, csv=paths.csv, sorted_list=paths.sorted_list,
                                    exclude=paths.excluded, cancelled=cancel.is_set, progress=report,
-                                   include_descendants=True, visit_folder=visit, index_image=index_image)
+                                   include_descendants=True, visit_folder=visit, index_image=index_image,
+                                   collect_path=cached.append if cached is not None else None)
+            if cached is not None and not cancel.is_set():
+                try:
+                    previews.prune(cached)
+                except OSError:
+                    self.note(error_text(209))
             if catalog is not None and not cancel.is_set():
                 with self.index_guard:
                     if not cancel.is_set():
@@ -1792,7 +1833,7 @@ class App:
                         self.catalog = catalog
                         total, _, _ = catalog.totals("")
                         found = [{"path": "", "total": total}]
-        except (OSError, ValueError, sqlite3.Error) as error:
+        except (OSError, ValueError, sqlite3.Error, csv.Error) as error:
             found = None
             self.note(error_text(27, error=error))
         finally:
@@ -1893,6 +1934,7 @@ class App:
 
         result = 0
         try:
+            self._recover_library()
             moved, skipped, cleanup_pending = migrate(workspace, *options, cancelled=lambda: self.cancel_requested,
                                                       progress=progress, before_move=before_move)
             report.update(moved=len(moved), skipped=skipped)
@@ -1946,20 +1988,25 @@ class App:
     def download(self):
         with self.lock:
             self.model_state = "downloading"
+            self.model_revision = None
             self.phase = "download"
             self.percent = None
             self.step = text(22)
-        model = os.environ.get("OUBI_MODEL", DEFAULT_MODEL)
+        model = os.environ.get("OUBI_MODEL", "").strip() or DEFAULT_MODEL
+        revision = None
         try:
             if os.path.isdir(model):
+                from tag_folder import validate_local_model
+                validate_local_model(model)
                 self.note(text(56), download=True)
             else:
                 from tag_folder import download_model
 
                 def progress(message, **kwargs):
                     self.note(message, download=True)
-                download_model(model, emit=progress)
+                revision = download_model(model, emit=progress)
             with self.lock:
+                self.model_revision = revision
                 self.model_state = "ready"
                 if self.phase == "download":
                     self.step = text(23)
@@ -1971,10 +2018,16 @@ class App:
 
     def retry_download(self):
         with self.lock:
-            if self.model_state == "downloading" or self.job_running:
+            if self.model_state == "downloading" or self.job_running or self.schedule_scope:
                 return False
             self.model_state = "downloading"
-        threading.Thread(target=self.download, daemon=True).start()
+        try:
+            threading.Thread(target=self.download, daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                self.model_state = "error"
+                self._append_line(error_text(239))
+            return False
         return True
 
     def start(self, mode, folders, *, language=None, device="cpu", architecture="auto", gpu="auto", destination=None):
@@ -2048,16 +2101,20 @@ class App:
             return
         workspace = self.paths
         code = 0
-        catalog = self.catalog if mode != "plan" else None
+        catalog = None
         self.index_changes.clear()
         refresh_index = False
         try:
+            self._recover_library()
+            catalog = self.catalog if mode != "plan" else None
             commands = [tagging] if tagging else []
             if mode in {"sort", "plan", "all"}:
                 commands.append(sort_command(plan=mode == "plan", folders=folders, workspace=workspace, output=output))
             env = dict(os.environ, OUBI_JOB_LANGUAGE=language or read_lang(), PYTHONNOUSERSITE="1", OUBI_WEB_TAG_PREVIEW="1")
             if tagging:
                 env["OUBI_PROGRESS_ROOT"] = str(Path(workspace.images).resolve())
+                if self.model_revision:
+                    env["OUBI_MODEL_REVISION"] = self.model_revision
             if catalog is not None:
                 catalog.mark_dirty()
                 env["OUBI_INDEX_EVENTS"] = "1"
@@ -2082,6 +2139,9 @@ class App:
                     self.proc = None
                 if code != 0:
                     break
+        except (ValueError, csv.Error):
+            code = 1
+            self.note(error_text(444, language=language))
         except OSError as error:
             code = 1
             self.note(error_text(26, path=workspace.data or workspace.images, error=error, language=language))
@@ -2094,8 +2154,14 @@ class App:
                 runtime.release(target)
             if refresh_index:
                 try:
-                    self._refresh_index(catalog)
-                except (OSError, sqlite3.Error, ValueError):
+                    if code and self._recover_library():
+                        self.note(text(259, language=language))
+                    elif code:
+                        with self.index_guard:
+                            self.close_catalog()
+                    else:
+                        self._refresh_index(catalog)
+                except (OSError, sqlite3.Error, ValueError, csv.Error):
                     with self.index_guard:
                         if self.catalog is catalog:
                             self.close_catalog()
@@ -2171,16 +2237,23 @@ class App:
 
 
 def reserve_schedule(app, rule):
-    with app.vault.lock, app.lock:
+    with app.vault.lock:
+        if rule["source"] == "vault":
+            try:
+                app.vault.retry_close()
+                if app.vault.manual_session_active():
+                    return False
+            except (OSError, VaultError):
+                return False
         opened = app.vault.app
-        if (app.schedule_scope or app.job_running or app.review_worker is not None
-                or (opened and (opened.job_running or opened.review_worker is not None))
-                or (rule["source"] == "vault" and app.vault.process is not None)
-                or (rule["source"] == "images" and app.folder_scan is not None)
-                or (rule["action"] != "duplicates" and app.model_state == "downloading")):
-            return False
-        app.schedule_scope = rule["source"]
-        return True
+        with app.lock:
+            if (app.schedule_scope or app.job_running or app.review_worker is not None
+                    or (opened and (opened.job_running or opened.review_worker is not None))
+                    or (rule["source"] == "images" and app.folder_scan is not None)
+                    or (rule["action"] != "duplicates" and app.model_state == "downloading")):
+                return False
+            app.schedule_scope = rule["source"]
+            return True
 
 
 def release_schedule(app, rule):
@@ -2207,13 +2280,24 @@ def run_scheduled_operations(app, background, rule, stopping, report_progress):
         if mode == "tag" and app.model_state != "ready":
             failures.append(339)
             continue
-        if mode == "duplicates" and rule["source"] == "images":
-            background.duplicate_store = app.duplicate_results()
-        failure = background.start(mode, [folder], device="cpu")
+        if mode == "duplicates":
+            try:
+                owner = app if rule["source"] == "images" else background
+                background.duplicate_store = owner.duplicate_results()
+            except (DuplicateError, OSError, sqlite3.Error):
+                failures.append(482)
+                continue
+        try:
+            failure = background.start(mode, [folder], device="cpu")
+        except (OSError, ValueError, DuplicateError, sqlite3.Error):
+            failures.append(341 if mode == "duplicates" else 340)
+            continue
         if not failure:
             while background.job_running:
                 with background.lock:
                     progress = background._job_progress()
+                if rule["source"] == "vault":
+                    progress["stage"] = 264 if mode == "duplicates" else 1
                 report_progress(progress)
                 if stopping.wait(0.2):
                     background.stop()
@@ -2222,7 +2306,23 @@ def run_scheduled_operations(app, background, rule, stopping, report_progress):
                 return 336
         if failure or background.job_result != 0:
             failures.append(341 if mode == "duplicates" else 340)
+    if len(failures) == 2 and 482 in failures:
+        return 483
     return 346 if len(failures) == 2 else failures[0] if failures else 337
+
+
+def close_scheduled_vault(app, private_vault):
+    try:
+        private_vault.close()
+    except (VaultError, OSError):
+        # Retain this private mount until a retry, the next reservation or shutdown can close it.
+        with app.vault.lock:
+            app.vault.pending_close = private_vault
+            try:
+                app.vault.retry_close()
+            except (VaultError, OSError):
+                return False
+    return True
 
 
 def execute_schedule(app, rule, password, stopping, report_progress):
@@ -2237,7 +2337,11 @@ def execute_schedule(app, rule, password, stopping, report_progress):
         try:
             private_vault.unlock(password)
         except VaultError as error:
+            if private_vault.process is not None and not close_scheduled_vault(app, private_vault):
+                return 344
             return 164 if error.message_id == 164 else 343
+        except OSError:
+            return 343 if close_scheduled_vault(app, private_vault) else 344
     background = None
     try:
         if stopping.is_set():
@@ -2246,6 +2350,7 @@ def execute_schedule(app, rule, password, stopping, report_progress):
             report_progress({"stage": 25})
             workspace = Workspace.encrypted(private_vault.mount) if private_vault else None
             background = App(workspace, devices=(app.rocm, app.nvidia))
+            background.model_revision = getattr(app, "model_revision", None)
             result = run_scheduled_operations(app, background, rule, stopping, report_progress)
     except (OSError, ValueError, VaultError, DuplicateError, sqlite3.Error):
         result = 335
@@ -2258,9 +2363,7 @@ def execute_schedule(app, rule, password, stopping, report_progress):
                     if background.duplicate_store is not None:
                         background.duplicate_store.db.close()
             finally:
-                try:
-                    private_vault.close()
-                except (VaultError, OSError):
+                if not close_scheduled_vault(app, private_vault):
                     result = 344
     return result
 
@@ -2401,11 +2504,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 89)
             return
         vault = self.app.vault
+        cookie = None
         with vault.lock:
             try:
-                if path == "/api/vault/unlock":
-                    if getattr(self.app, "schedule_scope", None) == "vault":
-                        raise VaultError(342)
+                if getattr(self.app, "schedule_scope", None) == "vault":
+                    raise VaultError(342)
+                if path == "/api/vault/unlock" and payload.get("end_previous") is True:
+                    vault.end_previous(payload.get("session"), payload.get("password"))
+                elif path == "/api/vault/unlock":
                     vault.unlock(payload.get("password"))
                     try:
                         workspace = Workspace.encrypted(vault.mount)
@@ -2431,14 +2537,18 @@ class Handler(BaseHTTPRequestHandler):
                 message = error_text(error.message_id, language=self._language(), **error.values)
                 if error.detail:
                     message += "\n" + error.detail
-                self._send(409, {"error": message})
-                return
+                response = {"error": message, "code": error.message_id}
+                if error.message_id == 167:
+                    response["session"] = vault.session
+                status = 409
             except (OSError, ValueError) as error:
                 message = error_text(169 if path == "/api/vault/unlock" else 170, language=self._language())
-                self._send(409, {"error": message + "\n" + str(error)})
-                return
-            folder = vault.app.paths.start_folder if vault.app is not None else ""
-            self._send(200, {"scope": vault.scope, "folder": folder}, cookie=self._cookie(vault.token))
+                status, response = 409, {"error": message + "\n" + str(error)}
+            else:
+                folder = vault.app.paths.start_folder if vault.app is not None else ""
+                status, response = 200, {"scope": vault.scope, "folder": folder}
+                cookie = self._cookie(vault.token)
+        self._send(status, response, cookie=cookie)
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -2446,12 +2556,14 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/api/schedules" and self.schedules is not None:
             try:
-                rules = self.schedules.public()
+                rules = self.schedules.public(vault_owner=self._vault_owner())
             except ScheduleError as error:
                 self._error(500, error.code)
                 return
             ready = tpm_available()
             data = {"rules": rules, "vault": self.app.vault.path is not None, "tpm": ready}
+            if self.schedules.invalid:
+                data["invalid"] = self.schedules.invalid
             if not ready and tpm_service_configured():
                 data["tpm_error"] = 365
             self._send(200, data)
@@ -2459,6 +2571,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in APP_ASSETS:
             try:
                 asset = (HERE / path.lstrip("/")).read_bytes()
+                if DEV and path.endswith(".webmanifest"):
+                    manifest = json.loads(asset)
+                    manifest.update(name="Oubi dev", short_name="Oubi dev", id="/oubi-dev")
+                    asset = json.dumps(manifest).encode()
             except OSError:
                 self._error(404, 88)
             else:
@@ -2482,6 +2598,7 @@ class Handler(BaseHTTPRequestHandler):
                         for field in ("step", "detail", "percent"):
                             state[field] = normal[field] if normal["phase"] == "download" else None
             self._send(200, {**state, **gpu, "model": normal["model"],
+                             "model_revision": self.app.model_revision,
                              "vault_enabled": vault.path is not None,
                              "vault_scope": scope if authorized else "",
                              "vault_folder": opened_app.paths.start_folder if authorized else ""})
@@ -2594,6 +2711,7 @@ class Handler(BaseHTTPRequestHandler):
                 excluded = Path(workspace.excluded) if workspace.excluded else None
                 children = [child.relative_to(base).as_posix() for child in folder.iterdir()
                             if not child.name.startswith(".") and child.name != "tags" and child != excluded
+                            and not QUARTER_FOLDER.fullmatch(child.name)
                             and not child.is_symlink() and child.is_dir()]
                 return 200, {"children": sorted(children, key=str.casefold)}
             if path == "/api/folders":
@@ -2808,6 +2926,8 @@ class Handler(BaseHTTPRequestHandler):
             language = self._language()
             reason = reject_reason(normal["model"], busy, mode, language=language)
             if reason is None:
+                if app is not self.app:
+                    app.model_revision = self.app.model_revision
                 reason = app.start(
                     mode, payload.get("folders") or [], language=language,
                     device=payload.get("device", "cpu"), architecture=payload.get("architecture", "auto"),
@@ -2847,7 +2967,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raise ScheduleError(331)
         except ScheduleError as error:
-            status = 500 if error.code in (327, 329, 330) else 409 if error.code in (326, 334, 345, 365, 372, 373) else 400
+            status = 500 if error.code in (327, 329, 330, 480, 481) else 409 if error.code in (326, 334, 345, 365, 372, 373) else 400
             self._error(status, error.code)
             return
         self._send({"add": 201, "run": 202}.get(operation, 200), {"id": id_})
@@ -2855,6 +2975,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     app = App()
+    try:
+        app._recover_library()
+    except OSError as error:
+        app.note(error_text(460, error=error))
+    except (ValueError, csv.Error):
+        app.note(error_text(444))
     Handler.app = app
     port = int(os.environ.get("OUBI_LISTEN", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)

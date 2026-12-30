@@ -4,7 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from oubi_files import ImageChangedError, delete_source_image, image_revision, sidecar_path
+from oubi_files import (JOURNAL, ImageChangedError, delete_source_image, delete_source_images,
+                        image_revision, recover_files, recover_operations, sidecar_path)
+from oubi_web import Workspace
 
 
 class PreviewDeletionTests(unittest.TestCase):
@@ -66,6 +68,124 @@ class PreviewDeletionTests(unittest.TestCase):
         self.assertFalse(self.delete())
         with self.assertRaises(ImageChangedError):
             self.delete(revision=original)
+
+    def test_rechecks_during_and_after_final_validation(self):
+        def replace_source():
+            other = self.images / "temp"
+            other.write_bytes(b"new")
+            other.replace(self.image)
+
+        with self.assertRaises(ImageChangedError):
+            delete_source_image(self.images, self.image.name, image_revision(self.image),
+                                index=self.index, sorted_list=self.sorted_list, before_commit=replace_source)
+        self.assertEqual(self.image.read_bytes(), b"new")
+        self.assertEqual(self.tags.read_text(), "moon")
+        rename = Path.rename
+
+        def replace_while_staging(path, destination):
+            if path == self.image:
+                path.write_bytes(b"another")
+            return rename(path, destination)
+
+        with patch.object(Path, "rename", replace_while_staging), self.assertRaises(ImageChangedError):
+            self.delete()
+        self.assertEqual(self.image.read_bytes(), b"another")
+        self.assertEqual(self.tags.read_text(), "moon")
+        self.assertFalse((self.root / JOURNAL).exists())
+
+    def test_rollback_conflict_preserves_both_files_and_names(self):
+        rename = Path.rename
+
+        def fail_sidecar(path, destination):
+            if path == self.tags:
+                self.image.write_bytes(b"new")
+                raise PermissionError("test")
+            return rename(path, destination)
+
+        with patch.object(Path, "rename", fail_sidecar), self.assertRaises(OSError) as caught:
+            self.delete()
+        backup, = self.images.glob(".oubi-delete-*")
+        self.assertEqual(backup.read_bytes(), b"image")
+        self.assertEqual(self.image.read_bytes(), b"new")
+        for path in (backup, self.image):
+            self.assertIn(str(path), str(caught.exception))
+        with self.assertRaises(OSError):
+            recover_files(self.images, self.index, self.sorted_list)
+        self.image.rename(self.images / "new.jpg")
+        with patch("os.link", side_effect=OSError("no hard links")):
+            self.assertTrue(recover_files(self.images, self.index, self.sorted_list))
+        self.assertEqual(self.image.read_bytes(), b"image")
+        self.assertFalse(recover_files(self.images, self.index, self.sorted_list))
+
+    def test_interrupted_deletion_restores_images_tags_and_csv_on_restart(self):
+        self.write_indexes(self.images / "other.jpg")
+        original = self.index.read_bytes()
+        rename = Path.rename
+
+        def crash(path, destination):
+            if path == self.sorted_list:
+                raise SystemExit
+            return rename(path, destination)
+
+        with patch.object(Path, "rename", crash), self.assertRaises(SystemExit):
+            self.delete()
+        self.assertFalse(self.image.exists())
+        self.assertTrue(recover_files(self.images, self.index, self.sorted_list))
+        self.assertEqual(self.image.read_bytes(), b"image")
+        self.assertEqual(self.tags.read_text(), "moon")
+        self.assertEqual(self.index.read_bytes(), original)
+        self.assertEqual(list(self.root.rglob(".oubi-*")), [])
+
+    def test_interrupted_cleanup_does_not_restore_committed_deletions(self):
+        self.write_indexes(self.images / "other.jpg")
+        with patch("oubi_files._cleanup", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.delete()
+        self.assertTrue(recover_files(self.images, self.index, self.sorted_list))
+        self.assertFalse(self.image.exists())
+        self.assertFalse(self.tags.exists())
+        self.assertNotIn("photo.jpg", self.index.read_text())
+        self.assertEqual(list(self.root.rglob(".oubi-*")), [])
+
+    def test_interrupted_vault_deletion_recovers_at_new_mount(self):
+        workspace = Workspace.encrypted(self.images)
+        index = Path(workspace.csv)
+        index.write_text("file,general\nphoto.jpg,moon\n")
+        rename = Path.rename
+
+        def crash(path, destination):
+            if path == self.tags:
+                raise SystemExit
+            return rename(path, destination)
+
+        with patch("oubi_files.VAULT_MOUNT", self.images), patch.object(Path, "rename", crash), self.assertRaises(SystemExit):
+            delete_source_image(self.images, self.image.name, image_revision(self.image),
+                                index=workspace.csv, sorted_list=workspace.sorted_list)
+        other = self.root / "other-mount"
+        self.images.rename(other)
+        self.images.mkdir()
+        self.image.write_bytes(b"other vault")
+        self.assertTrue(recover_operations(Workspace.encrypted(other)))
+        self.assertEqual((other / self.image.name).read_bytes(), b"image")
+        self.assertEqual(self.image.read_bytes(), b"other vault")
+
+    def test_move_archives_complete_csv_records_even_without_txt(self):
+        self.tags.unlink()
+        self.index.write_text("file,general,extra\nphoto.jpg,moon,manual\n", encoding="utf-8-sig")
+        archive = self.index.parent / "moved-tags" / "batch"
+        delete_source_images(self.images, [(self.image.name, image_revision(self.image))],
+                             index=self.index, sorted_list=self.sorted_list, archive=archive)
+        self.assertFalse(self.image.exists())
+        self.assertEqual(self.index.read_text(), "file,general,extra\n")
+        self.assertEqual((archive / "tags.csv").read_text(), "file,general,extra\nphoto.jpg,moon,manual\n")
+
+    def test_invalid_csv_stops_before_removal(self):
+        for value in ("other,general\nphoto.jpg,moon\n", "file,general\nphoto.jpg\n", "file,file\na,b\n"):
+            self.index.write_text(value)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.delete()
+            self.assertEqual(self.image.read_bytes(), b"image")
+            self.assertEqual(self.tags.read_text(), "moon")
+            self.assertEqual(self.index.read_text(), value)
 
     def test_rejects_traversal_and_symbolic_links(self):
         outside = self.root / "outside.jpg"

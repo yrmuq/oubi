@@ -1,6 +1,5 @@
 """Rebuildable SQLite catalog for one unlocked Cryptomator workspace."""
 import csv
-import errno
 import json
 import os
 import sqlite3
@@ -8,12 +7,12 @@ import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from oubi_files import WORKSPACE_METADATA_DIR, direct_image_files, indexed_image_path, sidecar_path
+from oubi_files import WORKSPACE_METADATA_DIR, direct_image_files, indexed_image_path, sidecar_path, sync_directory
 
 CHANGE_EVENT = "OUBI_INDEX_CHANGES "
 INDEX_NAME = "index.sqlite3"
 DIRTY_NAME = "index.dirty"
-VERSION = 3
+VERSION = 4
 TAG_COLUMNS = ("rating", "character", "copyright", "style", "general", "meta")
 
 
@@ -35,14 +34,23 @@ def tags_from(text):
     return [part.strip() for part in (text or "").split(",") if part.strip()]
 
 
+def csv_only():
+    return os.environ.get("OUBI_NO_TXT", "").strip().lower() in {"1", "true", "yes"}
+
+
 def read_metadata(workspace):
     root = Path(workspace.images)
     rows = {}
     file = Path(workspace.csv)
     if file.is_file():
         csv.field_size_limit(10**9)
-        with file.open(encoding="utf-8", errors="replace", newline="") as handle:
-            for row in csv.DictReader(handle):
+        with file.open(encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle, strict=True)
+            if reader.fieldnames and reader.fieldnames.count("file") != 1:
+                raise ValueError(file)
+            for row in reader:
+                if not row.get("file") or None in row or None in row.values():
+                    raise ValueError(file)
                 path = relative_path(row.get("file"), root)
                 if path is not None:
                     rows[path] = row
@@ -69,10 +77,12 @@ def folder_sidecars(folder):
 def image_metadata(image, row, *, sidecars=None):
     sidecar = sidecar_path(image)
     try:
-        if sidecars is None:
+        if row is not None and csv_only():
+            info = None
+        elif sidecars is None and not sidecar.parent.is_symlink():
             info = sidecar.lstat()
         else:
-            entry = sidecars.get(sidecar.name)
+            entry = sidecars.get(sidecar.name) if sidecars else None
             info = entry.stat(follow_symlinks=False) if entry is not None else None
     except FileNotFoundError:
         info = None
@@ -88,9 +98,11 @@ def image_metadata(image, row, *, sidecars=None):
         modified = image.stat().st_mtime if row is not None else 0
     row_tags = [tag for column in TAG_COLUMNS for tag in tags_from((row or {}).get(column))]
     character = tags_from((row or {}).get("character"))[:1]
-    details = sidecar_text if sidecar_text is not None else ", ".join(row_tags)
+    use_txt = bool((sidecar_text or "").strip()) or row is None and sidecar_text is not None
+    details = sidecar_text if use_txt else ", ".join(row_tags)
     terms = {tag.casefold(): tag for tag in row_tags + tags_from(sidecar_text)}
-    return (row is not None or sidecar_text is not None, modified, "".join(character), details[:4000], terms)
+    source = "txt" if use_txt else "csv" if row is not None else ""
+    return (bool(source), modified, "".join(character), details[:4000], terms, source)
 
 
 def folder_clause(directories, column):
@@ -119,12 +131,12 @@ class VaultIndex:
     def initialize(self):
         self.db.executescript(f"""
             PRAGMA user_version = {VERSION};
-            CREATE TABLE config (excluded TEXT);
+            CREATE TABLE config (excluded TEXT, csv_only INTEGER);
             CREATE TABLE folders (path TEXT PRIMARY KEY, parent TEXT);
             CREATE INDEX folder_parent ON folders(parent);
             CREATE TABLE images (
                 id INTEGER PRIMARY KEY, path TEXT UNIQUE, tagged INTEGER, sorted INTEGER,
-                modified REAL, character TEXT, details TEXT
+                modified REAL, character TEXT, details TEXT, source TEXT
             );
             CREATE TABLE terms (id INTEGER PRIMARY KEY, key TEXT UNIQUE, label TEXT);
             CREATE TABLE tags (
@@ -133,7 +145,7 @@ class VaultIndex:
             ) WITHOUT ROWID;
             CREATE INDEX tag_search ON tags(term, image);
         """)
-        self.db.execute("INSERT INTO config VALUES (?)", (self.excluded,))
+        self.db.execute("INSERT INTO config VALUES (?, ?)", (self.excluded, csv_only()))
         return self
 
     def restore(self):
@@ -149,12 +161,20 @@ class VaultIndex:
             return "missing"
         self.db.deserialize(saved)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, VERSION):
+        if version not in (1, 2, 3, VERSION):
             return "invalid"
         if self.db.execute("SELECT excluded FROM config").fetchone() != (self.excluded,):
             return "destination"
         if self.db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
             return "invalid"
+        if version == VERSION:
+            if self.db.execute("SELECT csv_only FROM config").fetchone() != (csv_only(),):
+                return "invalid"
+        elif csv_only():
+            return "invalid"
+        elif "source" not in {row[1] for row in self.db.execute("PRAGMA table_info(images)")}:
+            # Keep older snapshots usable while a recount builds the new one.
+            self.db.execute("ALTER TABLE images ADD COLUMN source TEXT DEFAULT ''")
         # Older tagging jobs could add preview cache files to a saved catalog.
         private_paths = (f"*/{WORKSPACE_METADATA_DIR}/*",)
         self.db.execute("DELETE FROM images WHERE '/' || path || '/' GLOB ?", private_paths)
@@ -179,26 +199,16 @@ class VaultIndex:
             sidecars = folder_sidecars(root)
             for image in missing:
                 name = image.name
-                tagged, modified, character, details, terms = image_metadata(image, rows.get(name), sidecars=sidecars)
-                self.set_image(name, tagged, name in sorted_paths, modified, character, details, terms)
+                tagged, modified, character, details, terms, source = image_metadata(image, rows.get(name), sidecars=sidecars)
+                self.set_image(name, tagged, name in sorted_paths, modified, character, details, terms, source)
             self.save()
-
-    def _sync_directory(self):
-        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        except OSError as error:
-            if error.errno not in (errno.EINVAL, errno.ENOTSUP):
-                raise
-        finally:
-            os.close(fd)
 
     def mark_dirty(self):
         marker = self.directory / DIRTY_NAME
         try:
             with marker.open("xb") as handle:
                 os.fsync(handle.fileno())
-            self._sync_directory()
+            sync_directory(self.directory)
         except FileExistsError:
             if marker.is_symlink() or not marker.is_file():
                 raise
@@ -214,7 +224,7 @@ class VaultIndex:
                 os.fsync(handle.fileno())
                 handle.close()
                 temporary.replace(self.directory / INDEX_NAME)
-                self._sync_directory()
+                sync_directory(self.directory)
                 (self.directory / DIRTY_NAME).unlink(missing_ok=True)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -223,11 +233,11 @@ class VaultIndex:
         parent = name.rpartition("/")[0] if name else None
         self.db.execute("INSERT OR IGNORE INTO folders VALUES (?, ?)", (name, parent))
 
-    def set_image(self, name, tagged, sorted_, modified, character, details, terms):
+    def set_image(self, name, tagged, sorted_, modified, character, details, terms, source=""):
         self.db.execute("DELETE FROM images WHERE path = ?", (name,))
-        image = self.db.execute("INSERT INTO images(path, tagged, sorted, modified, character, details) "
-                                "VALUES (?, ?, ?, ?, ?, ?)",
-                                (name, tagged, sorted_, modified, character, details)).lastrowid
+        image = self.db.execute("INSERT INTO images(path, tagged, sorted, modified, character, details, source) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (name, tagged, sorted_, modified, character, details, source)).lastrowid
         for key, label in terms.items():
             if key not in self.term_ids:
                 self.db.execute("INSERT OR IGNORE INTO terms(key, label) VALUES (?, ?)", (key, label))
@@ -283,7 +293,7 @@ class VaultIndex:
             f"WHERE {condition} GROUP BY terms.id ORDER BY terms.key", params)]
 
     def details(self, name):
-        row = self.db.execute("SELECT character, details FROM images WHERE path = ?", (name,)).fetchone()
+        row = self.db.execute("SELECT character, details, source FROM images WHERE path = ?", (name,)).fetchone()
         if row is not None:
-            return {"character": row[0], "text": row[1]}
+            return {"character": row[0], "text": row[1], "source": row[2]}
         return None

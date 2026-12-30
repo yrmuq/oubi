@@ -26,15 +26,20 @@ inputs:
   - scripts/cryptomator-cli.py
   - scripts/cryptomator-runtime.py
   - scripts/check-image.sh
+  - scripts/check-channel.sh
+  - tests/compose.dev.yml
   - scripts/smoke-container.sh
   - scripts/smoke-tpm.sh
 commands:
   check: >-
     sh scripts/check.sh --shell &&
-    OUBI_CRYPT=/tmp/vault docker compose --env-file docs/examples/.env -f docker-compose.yml -f docker-compose.tpm.yml -f docker-compose.cryptomator.yml config --quiet
+    export COMPOSE_DISABLE_ENV_FILE=1 PUID=1000 PGID=1000 LOCATION=/tmp/oubi OUBI_IMAGES=/tmp/images OUBI_OUTPUT=/tmp/output OUBI_CRYPT=/tmp/vault &&
+    docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.tpm.yml -f docker-compose.cryptomator.yml config --quiet &&
+    docker compose --env-file /dev/null -f tests/compose.dev.yml config --quiet
   test: sh scripts/check-image.sh
 docker:
   license: GPL-3.0-only
+  image_evidence: true
   refresh_input: dependencies/os-refresh.txt
   variants:
     default: Dockerfile

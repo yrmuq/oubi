@@ -41,7 +41,7 @@
 | Input | Action |
 | :--- | :--- |
 | Folder tile | Click to select a source folder. Double-click or press Right Arrow to open it and see its subfolders and images. Hover over the folder badges to see the tagging and sorting counts. A green badge marks a tagged image and a white badge marks an untagged image. Use the up arrow to return to the parent folder. |
-| Square selection button | Select the current folder, including its own files and all visible subfolders. Click again to clear the selection. |
+| Square selection button | Select the current folder, including its own files and all visible subfolders. Click again to clear the selection. Deselecting one subfolder switches to the remaining subfolders and leaves out files directly in the current folder. Oubi asks before dropping those files. |
 | Tile size and order | Resize tiles with the slider. Folders always come first, with untagged images first among the files by default. The order button switches between this order and name order. Both modes compare names by symbols, numbers, then letters. |
 | Image tile | Click to open the image in the preview. Press and hold, right-click, or press Shift+F10 on a focused tile to open its delete action. Confirm the file name before deleting. |
 | Trash icon on the preview | Confirm permanent removal of the current image and add it to the deletion queue. |
@@ -67,12 +67,12 @@
 | `OUBI_FORCE=1` | Retag selected images and replace their TXT files when TXT export is enabled. |
 | `OUBI_NO_TXT=1` | Skip writing tag sidecars. Resume from the CSV alone. |
 | `OUBI_NSFW_FROM` | Use `q` to include `rating:q` and `rating:e`, or `e` to include only `rating:e`. |
-| `OUBI_COPY_TXT=1` | Include tag sidecars at the destination. With export off, a move archives the sidecars under `moved-tags/` beside the source CSV. |
+| `OUBI_COPY_TXT=1` | Include tag sidecars at the destination. A move keeps the original CSV records under `moved-tags/` beside the source CSV. With export off, that archive also keeps the original sidecars. |
 | `OUBI_BATCH_SIZE` | Set the number of images in a model pass. The CPU default is `1`. |
-| `OUBI_MODEL` | Use a Hugging Face model ID or a model directory visible to the container. Oubi checks the current Hub revision and falls back to the last complete cached revision when offline. |
+| `OUBI_MODEL` | Use a Hugging Face model ID or a model directory visible to the container. Oubi checks the Hub revision at startup and uses it for both manual and scheduled jobs. If the download fails, Oubi can use a complete cached revision. A local directory needs a valid `config.json` and all weight files. |
 | `OUBI_GENRE_1`–`OUBI_GENRE_20` | Set initial genre tags in order. A saved genre list in the web interface takes precedence. |
 
-**Identify** and scheduled jobs skip images with an existing sidecar such as `tags/photo.jpg.txt`, even when the image is missing from `tags.csv`. Sorting still needs categorized CSV entries.
+**Identify** and scheduled jobs skip images with an existing sidecar such as `tags/photo.jpg.txt`, even when the image is missing from `tags.csv`. Sorting still needs categorized CSV entries. With `OUBI_NO_TXT=1`, identification resumes from the CSV alone. The preview and search prefer that entry and leave existing text files untouched.
 
 Put optional gender overrides in `genders.csv` under the data directory as headerless rows like `hatsune_miku,f`. Copy entries from `unknown_genders.txt` into that file, add `f` or `m`, then sort again.
 
@@ -95,7 +95,7 @@ The container uses CPU inference by default. On Linux x86_64 with compatible har
 
 Manual releases increase the major version for breaking changes, the minor version for compatible features, and the patch version for fixes alone. Eligible weekly dependency and security updates also increase the patch version. Use the [latest stable release](https://github.com/yrmuq/oubi/releases/latest) for regular use and the [release list](https://github.com/yrmuq/oubi/releases) for versioned images.
 
-Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency changes and available Ubuntu upgrades in the published Oubi and TPM images on both architectures. Package upgrades alone can trigger a patch release. [Check Ubuntu updates](https://github.com/yrmuq/oubi/actions/workflows/ubuntu.yml) previews upgrades without publishing. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
+Renovate targets `main`. Trivy checks the repository and both images on Fridays at 09:00 UTC. At 17:00 UTC the weekly workflow checks for eligible dependency changes and available Ubuntu upgrades across Oubi and TPM build stages on both architectures. Package upgrades alone can trigger a patch release. [Check Ubuntu updates](https://github.com/yrmuq/oubi/actions/workflows/ubuntu.yml) previews upgrades without publishing. Stable publication promotes the scanned images. Fixable High and Critical findings block publication, subject to approved temporary waivers and weekly deferrals for breaking upgrades.
 
 ### Docker / Self-Hosting
 
@@ -133,8 +133,8 @@ Oubi writes tag sidecars, copies sorted images, and uses the `q` NSFW cutoff by 
 #### Updating persistent data
 
 - **Model weights** stay in `/cache`. Allow one online startup to record a complete model revision for offline use.
-- **GPU packages** stay in `/data`. If an update requires a different Python or GPU build, select the device and click **Install**.
-- **Saved tags and comparisons** survive image updates. On the first **Identify** run after upgrading, Oubi keeps the last CSV row for each path. Run **Duplicates** again to rebuild older vault comparisons using content hashes.
+- **GPU packages** stay in `/data`. After upgrading from 0.9.x, select the device and click **Install** once to match the new package checks. Allow internet access and space for the new download. Older environments remain on disk. Scheduled identification continues to use the CPU.
+- **Saved tags and comparisons** survive image updates. On startup or vault unlock, Oubi checks for interrupted changes recorded by this version. If a replacement file prevents recovery, keep both versions and resolve the conflict before retrying. On the first **Identify** run after upgrading, Oubi keeps the last CSV row for each path. Run **Duplicates** again to rebuild older vault comparisons using content hashes.
 
 #### AMD GPU tagging
 
@@ -196,6 +196,8 @@ docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml pull
 docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml up -d
 ```
 
+If the browser loses its vault session, enter the password and confirm closing the old session. Unlock again to open the vault in this browser. Oubi waits for active work to finish before allowing a session to close.
+
 The standard Oubi image includes Cryptomator CLI and `fuse3`. The override mounts encrypted files at `/crypt` and enables FUSE access. It grants `SYS_ADMIN` and selects `apparmor:unconfined` for FUSE mounting. When Oubi finds `/crypt/vault.cryptomator` at startup, it shows a lock in the folder controls. Click it and enter the password to switch to vault folders in the current browser session. On the first unlock, Oubi builds `.oubi/index.sqlite3` in the vault and shows progress in the terminal. Later unlocks reuse that index for browsing, counts, search, and suggestions. Tagging, sorting, and deletion in Oubi update the affected entries. The recount control rebuilds the index from the files and tag metadata. Click the lock again after any active job finishes or stops to return to the ordinary source folders.
 
 Set `OUBI_CRYPT_FOLDER` in `.env` when using the Cryptomator override, for example `OUBI_CRYPT_FOLDER="Photos/Archive/To review"`. If you use a custom Compose file, pass `OUBI_CRYPT_FOLDER` in the Oubi service's `environment`. Recreate the container to apply the value. Oubi opens the path inside the vault after unlocking or reloading an unlocked vault. A leading slash also starts at the vault root. An empty value starts at the root. If the folder is unavailable, Oubi starts at the root and shows a notice. Use the up arrow to open parent folders.
@@ -216,7 +218,11 @@ Open **Schedules** in the header and click **+ Add schedule**. Enter a folder pa
 
 Jobs run with the container and wait for an active operation to finish. A scheduled vault job waits until the manually opened vault is locked. It then unlocks and locks the vault on its own, independently of the browser. In **Schedules**, click **Run** to start a saved rule without waiting for its cron time. The same row shows the current step, progress when measurable, and the final result. **Stop** cancels a queued run or interrupts the active one. Once the run ends, use **Edit** to update the rule or **Remove** to delete it and its saved password.
 
-If Compose recreates Oubi, an active run is marked **Interrupted**. The saved rule stays in the data volume and can run again from **Run** or at its next scheduled time.
+Oubi preserves leading and trailing spaces in folder names. When both actions are selected, identification still runs if the duplicate database cannot be opened.
+
+After a restart, queued runs resume once the workspace is free. Active runs appear as **Interrupted** and can run again from **Run** or at the next scheduled time. If individual rules are damaged, Oubi lists their positions, saves the original as `/data/schedules-damaged-*.json` and keeps valid rules active.
+
+Only the browser that unlocked the vault can see its scheduled folder names. Each successful duplicate search replaces the review list for the entire workspace. An incomplete search preserves the previous list.
 
 Schedules in regular folders work with the standard Compose setup. For scheduled Cryptomator jobs, add the [TPM Compose override](docker-compose.tpm.yml). The Linux Docker host needs TPM 2.0 at `/dev/tpmrm0` and rootful Docker with ordinary UID mapping. The override runs a small Ubuntu service as the device owner, so it can open a `root:root` TPM device with mode `0600`. The service communicates with Oubi through a local socket. The numeric `PUID` from the usual Compose settings determines which user can connect.
 
@@ -227,7 +233,7 @@ docker compose -f docker-compose.yml -f docker-compose.cryptomator.yml -f docker
 
 Enter the Cryptomator password when adding a vault schedule. The TPM service generates the key automatically and protects the password with TPM 2.0, the host's machine ID, and the Secure Boot policy (PCR 7). Keep the `/data` and `oubi-tpm-keys` volumes when updating.
 
-If you switch an existing vault schedule from direct TPM access to the TPM service, use **Edit** to enter the vault password again. Do the same if the saved password can no longer be decrypted after a hardware or key change.
+Use **Edit** to re-enter the vault password after switching from direct TPM access to the TPM service. An incorrect or unreadable password pauses the rule until you replace it. Temporary TPM service outages leave the rule enabled for its next scheduled run.
 
 Oubi mounts the unlocked vault under `/mnt/oubi-crypt` inside the container, using a path permitted by Ubuntu's standard `fusermount3` AppArmor profile. Oubi can read the tags and sort history created by earlier versions.
 

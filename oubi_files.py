@@ -1,8 +1,12 @@
 """Paths shared by the tagger, sorter, and web viewer."""
 
 import csv
+import errno
 import hashlib
+import json
 import os
+import re
+import shutil
 import stat
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -104,11 +108,17 @@ def image_files(folder, exclude=None, *, cancelled=None, visit=None, onerror=Non
             if cancelled and cancelled():
                 return
             image = parent / name
-            if image.suffix.lower() in IMAGE_EXTS and image.is_file() and not (excluded and image.is_symlink()):
-                yield image
+            if image.suffix.lower() not in IMAGE_EXTS:
+                continue
+            try:
+                if stat.S_ISREG(image.stat(follow_symlinks=not excluded).st_mode):
+                    yield image
+            except OSError as error:
+                if onerror is not None:
+                    onerror(error)
 
 
-class ImageChangedError(Exception):
+class ImageChangedError(ValueError):
     """The file no longer matches the preview selected for removal."""
 
 
@@ -123,91 +133,381 @@ def file_revision(info):
     return "-".join(str(field) for field in fields)
 
 
-def _updated_index(index, root, images, *, table, cleanup, moved=None):
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    except OSError as error:
+        if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+            raise
+    finally:
+        os.close(fd)
+
+
+def _archive_rows(directory, header, rows):
+    if not rows:
+        return
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise ValueError(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    file = directory / ("tags.csv" if header else "sorted.txt")
+    with file.open("x", encoding="utf-8", newline="") as output:
+        if header:
+            writer = csv.writer(output)
+            writer.writerow(header)
+            writer.writerows(rows)
+        else:
+            output.writelines(rows)
+        output.flush()
+        os.fsync(output.fileno())
+    for path in (directory, directory.parent, directory.parent.parent):
+        sync_directory(path)
+
+
+def _updated_index(index, root, images, *, table, cleanup, moved=None, archive=None):
     if index.is_symlink():
-        raise ValueError("Image index must be a regular file")
-    if not index.exists():
+        raise ValueError(index)
+    if not _exists(index):
+        if table and moved is None and archive is not None:
+            raise ImageChangedError(index)
         return None
-    if not index.is_file():
-        raise ValueError("Image index must be a regular file")
+    original = image_revision(index)
     staging = Path(cleanup.enter_context(TemporaryDirectory(prefix=".oubi-index-", dir=index.parent)))
     updated = staging / "updated"
-    removed = False
+    targets = set(moved.values()) if moved is not None else set()
+    required = set(images) if table and moved is None and archive is not None else set()
+    relocated = {}
+    archived = []
+    changed = False
+    header = None
 
-    def matches(raw):
-        return bool(raw) and Path(os.path.normpath(indexed_image_path(raw, root))) in images
+    def normalized(raw):
+        return Path(os.path.normpath(indexed_image_path(raw, root)))
 
-    def relocated(raw):
-        path = moved[Path(os.path.normpath(indexed_image_path(raw, root)))]
+    def relocate(raw, path):
         return str(stored_image_path(path) if Path(raw).is_absolute() else path.relative_to(root))
 
-    with index.open(encoding="utf-8", newline="") as source, updated.open("w", encoding="utf-8", newline="") as output:
+    with index.open(encoding="utf-8-sig", newline="") as source, updated.open("w", encoding="utf-8", newline="") as output:
         if table:
             csv.field_size_limit(10**9)
             reader = csv.reader(source, strict=True)
             header = next(reader, [])
-            if "file" not in header:
-                return None
+            if header.count("file") != 1 or len(set(header)) != len(header):
+                raise ValueError(index)
             field = header.index("file")
             writer = csv.writer(output)
             writer.writerow(header)
             for row in reader:
-                if len(row) > field and matches(row[field]):
-                    removed = True
+                if not row:
+                    continue
+                if len(row) != len(header) or not row[field]:
+                    raise ValueError(index)
+                name = normalized(row[field])
+                if name in images:
+                    changed = True
                     if moved is not None:
-                        row[field] = relocated(row[field])
-                        writer.writerow(row)
+                        if name in relocated:
+                            archived.append(relocated[name])
+                        relocated[name] = row
+                    elif archive is not None:
+                        archived.append(row)
+                        required.discard(name)
+                elif name in targets:
+                    changed = True
+                    archived.append(row)
                 else:
                     writer.writerow(row)
+            if required:
+                raise ImageChangedError(index)
+            for name, row in relocated.items():
+                row[field] = relocate(row[field], moved[name])
+                writer.writerow(row)
         else:
             for line in source:
                 raw = line.rstrip("\r\n")
-                if matches(raw):
-                    removed = True
+                name = normalized(raw)
+                if name in images:
+                    changed = True
                     if moved is not None:
-                        output.write(relocated(raw) + line[len(raw):])
+                        output.write(relocate(raw, moved[name]) + line[len(raw):])
+                elif name in targets:
+                    changed = True
+                    archived.append(line)
                 else:
                     output.write(line)
-    if not removed:
-        return None
+        if not changed:
+            return None
+        output.flush()
+        os.fsync(output.fileno())
+    if image_revision(index) != original:
+        raise OSError(str(index))
+    if archived:
+        _archive_rows(archive, header, archived)
     updated.chmod(stat.S_IMODE(index.stat().st_mode))
-    return updated
+    return updated, original
 
 
 def stage_migrated_indexes(root, moved, index, sorted_list, cleanup):
     changes = []
+    archive = Path(index).parent / "moved-tags" / uuid4().hex
     for path, table in ((Path(index), True), (Path(sorted_list), False)):
-        updated = _updated_index(path, root, moved, table=table, cleanup=cleanup, moved=moved)
+        updated = _updated_index(path, root, moved, table=table, cleanup=cleanup, moved=moved, archive=archive)
         if updated is not None:
-            changes.append((path, updated))
+            changes.append((path, *updated))
     return changes
 
 
-def apply_index_changes(changes):
-    backups = []
-    try:
-        for path, replacement in changes:
-            backup = path.with_name(".oubi-delete-" + uuid4().hex)
-            path.rename(backup)
-            backups.append((path, backup))
-            if replacement is not None:
-                replacement.replace(path)
-    except OSError:
-        for path, backup in reversed(backups):
-            try:
-                backup.replace(path)
-            except OSError:
-                # Keep the backup if the filesystem also refused to restore the original.
-                continue
-        raise
+JOURNAL = ".oubi-operation.json"
 
-    cleanup_pending = False
-    for _, backup in backups:
+
+def _exists(path):
+    # Do not mistake a temporary storage or permission error for an absent file.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _digest(file):
+    return content_revision(file, image_revision(file))
+
+
+def _restore_file(backup, path):
+    # FUSE implementations without hard links still support exclusive creation.
+    try:
+        os.link(backup, path)
+    except FileExistsError:
+        raise
+    except OSError:
+        with backup.open("rb") as source, path.open("xb") as destination:
+            shutil.copyfileobj(source, destination)
+            destination.flush()
+            os.fsync(destination.fileno())
+        shutil.copystat(backup, path)
+        if _digest(backup) != _digest(path):
+            raise OSError(str(path))
+    sync_directory(path.parent)
+    backup.unlink()
+
+
+class RecoveryConflict(OSError):
+    """Some original names could not safely be restored."""
+
+
+def _rollback(records, moves):
+    conflicts = []
+    for path, backup, _, replacement_digest in reversed(records):
         try:
+            if not _exists(backup):
+                if not _exists(path):
+                    raise FileNotFoundError(path)
+                continue
+            if not stat.S_ISREG(backup.lstat().st_mode):
+                raise ValueError(backup)
+            if _exists(path):
+                if not path.is_symlink() and path.samefile(backup):
+                    backup.unlink()
+                    sync_directory(path.parent)
+                    continue
+                if not replacement_digest or _digest(path) != replacement_digest:
+                    raise FileExistsError(path)
+                # Retain the installed index until the previous one is back in place.
+                displaced = backup.with_suffix(".updated")
+                if _exists(displaced):
+                    raise FileExistsError(displaced)
+                path.rename(displaced)
+                if _digest(displaced) != replacement_digest:
+                    raise ValueError(displaced)
+            _restore_file(backup, path)
+            displaced = backup.with_suffix(".updated")
+            if replacement_digest and displaced.is_file() and _digest(displaced) == replacement_digest:
+                displaced.unlink()
+            sync_directory(path.parent)
+        except (OSError, ValueError):
+            conflicts.append(f"{path} / {backup}")
+    for source, target in reversed(moves):
+        try:
+            if not _exists(target):
+                if not _exists(source):
+                    raise FileNotFoundError(source)
+                continue
+            if _exists(source):
+                if not source.is_symlink() and not target.is_symlink() and source.samefile(target):
+                    target.unlink()
+                    sync_directory(target.parent)
+                    continue
+                raise FileExistsError(source)
+            if stat.S_ISDIR(target.lstat().st_mode):
+                source.mkdir()
+                target.rename(source)
+            elif stat.S_ISREG(target.lstat().st_mode):
+                _restore_file(target, source)
+            else:
+                raise ValueError(target)
+            sync_directory(source.parent)
+            sync_directory(target.parent)
+        except (OSError, ValueError):
+            conflicts.append(f"{source} / {target}")
+    if conflicts:
+        raise RecoveryConflict(", ".join(conflicts))
+
+
+def _cleanup(records, verified=None):
+    errors = []
+    for _, backup, digest, _ in records:
+        try:
+            if not _exists(backup):
+                continue
+            if verified is not None:
+                unchanged = image_revision(backup) == verified[backup]
+            else:
+                unchanged = _digest(backup) == digest
+            if not unchanged:
+                raise ValueError(backup)
             backup.unlink()
-        except OSError:
-            cleanup_pending = True
-    return cleanup_pending
+        except (OSError, ValueError):
+            errors.append(str(backup))
+    if errors:
+        raise OSError(", ".join(errors))
+    for folder in {path.parent for path, *_ in records}:
+        sync_directory(folder)
+
+
+def recover_operations(workspace):
+    return recover_files(workspace.images, workspace.csv, workspace.sorted_list)
+
+
+def recover_files(root, index, sorted_list):
+    """Recover one serialized transaction at startup, before allowing new writes."""
+    root = Path(root).resolve()
+    index = Path(index).absolute()
+    journal = index.parent / JOURNAL
+    if not _exists(journal):
+        return False
+    indexes = {index}
+    if sorted_list:
+        indexes.add(Path(sorted_list).absolute())
+
+    def checked(raw):
+        path = Path(raw)
+        if previous != root:
+            path = root / path.relative_to(previous)
+        if not path.is_absolute() or path.parent.resolve() != path.parent or path.is_symlink():
+            raise ValueError(path)
+        if path not in indexes and (not path.is_relative_to(root) or path == root
+                                   or is_workspace_metadata(path.relative_to(root))):
+            raise ValueError(path)
+        return path
+
+    try:
+        if journal.is_symlink() or not journal.is_file():
+            raise ValueError(journal)
+        data = json.loads(journal.read_text(encoding="utf-8"))
+        previous = Path(data["root"])
+        # A vault carries its own journal, whereas a normal /data can be reused with another library.
+        if previous != root and not (data.get("vault") is True and journal.parent == root / WORKSPACE_METADATA_DIR):
+            raise ValueError(journal)
+        if not previous.is_absolute() or data["state"] not in ("pending", "committed"):
+            raise ValueError(journal)
+        records, moves = [], []
+        for raw, name, digest, replacement in data["files"]:
+            path = checked(raw)
+            if not re.fullmatch(r"\.oubi-delete-[0-9a-f]{32}", name):
+                raise ValueError(name)
+            if path not in indexes:
+                image = Path(path.stem) if path.parent.name == "tags" and path.suffix == ".txt" else path
+                if image.suffix.lower() not in IMAGE_EXTS or replacement is not None:
+                    raise ValueError(path)
+            records.append((path, path.with_name(name), digest, replacement))
+        for raw, destination in data["moves"]:
+            source, target = checked(raw), checked(destination)
+            if (source in indexes or target in indexes or source.name != target.name
+                    or not any(re.fullmatch(r"[0-9]{4}-Q[1-4]", part) for part in target.relative_to(root).parts)):
+                raise ValueError(target)
+            moves.append((source, target))
+    except (ValueError, KeyError, TypeError, RuntimeError) as error:
+        raise OSError(str(journal)) from error
+    if data["state"] == "committed":
+        _cleanup(records)
+    else:
+        _rollback(records, moves)
+    journal.unlink()
+    sync_directory(journal.parent)
+    return True
+
+
+def apply_index_changes(changes, root, index, *, moves=(), move_files=None, before_commit=None, final_check=None):
+    """Journal moves and index replacements together, with one durable commit point."""
+    journal = Path(index).absolute().parent / JOURNAL
+    if _exists(journal):
+        raise OSError(str(journal))
+    records = []
+    for path, replacement, revision in changes:
+        path = path.absolute()
+        backup = path.with_name(".oubi-delete-" + uuid4().hex)
+        if image_revision(path) != revision:
+            raise ImageChangedError(path)
+        digest = content_revision(path, revision)
+        records.append((path, backup, digest, _digest(replacement) if replacement else None))
+
+    vault = journal.parent == root / WORKSPACE_METADATA_DIR
+
+    def saved(path):
+        return str(stored_image_path(path) if vault else path)
+
+    data = {"root": saved(root), "vault": vault, "state": "pending",
+            "moves": [[saved(a), saved(b)] for a, b in moves],
+            "files": [[saved(a), b.name, digest, updated] for a, b, digest, updated in records]}
+
+    def save():
+        with atomic_text(journal) as stream:
+            json.dump(data, stream)
+
+    if before_commit is not None:
+        before_commit()
+    save()
+    verified = {}
+    try:
+        sync_directory(journal.parent)
+        if move_files is not None:
+            move_files()
+        for (path, backup, _, _), (_, replacement, expected) in zip(records, changes):
+            if path.parent.resolve() != path.parent or image_revision(path) != expected:
+                raise ImageChangedError(path)
+            path.rename(backup)
+            if replacement is not None:
+                if _exists(path):
+                    raise FileExistsError(path)
+                replacement.replace(path)
+        for directory in {path.parent for path, *_ in records} | {path.parent for move in moves for path in move}:
+            sync_directory(directory)
+        for path, backup, digest, replacement in records:
+            verified[backup] = image_revision(backup)
+            if (content_revision(backup, verified[backup]) != digest
+                    or (replacement is not None and _digest(path) != replacement)):
+                raise ImageChangedError(path)
+        if final_check is not None:
+            final_check()
+        for path, backup, _, replacement in records:
+            if image_revision(backup) != verified[backup] or (replacement is None and _exists(path)):
+                raise ImageChangedError(path)
+        data["state"] = "committed"
+        save()
+    except Exception:
+        _rollback(records, moves)
+        journal.unlink()
+        sync_directory(journal.parent)
+        raise
+    try:
+        # A visible commit must never be rolled back because cleanup or fsync failed.
+        sync_directory(journal.parent)
+        _cleanup(records, verified)
+        journal.unlink()
+        sync_directory(journal.parent)
+    except OSError:
+        return True
+    return False
 
 
 def delete_source_image(root, relative, revision, *, index, sorted_list, excluded=None, before_commit=None):
@@ -225,7 +525,8 @@ def source_image_path(root, relative, excluded=None):
     return image
 
 
-def delete_source_images(root, files, *, index, sorted_list, excluded=None, before_commit=None):
+def delete_source_images(root, files, *, index, sorted_list, excluded=None, before_commit=None,
+                         final_check=None, archive=None):
     root = Path(root).resolve()
     excluded = Path(excluded).resolve() if excluded else None
     images = {}
@@ -247,22 +548,30 @@ def delete_source_images(root, files, *, index, sorted_list, excluded=None, befo
             raise ValueError("Invalid source image")
         check_revision(image, relative, revision)
         images[image] = (relative, revision)
-        changes.append((image, None))
+        changes.append((image, None, revision))
         tags = sidecar_path(image)
-        if tags.parent.is_symlink() or tags.is_symlink() or (tags.exists() and not tags.is_file()):
+        if tags.parent.is_symlink() or tags.is_symlink():
             raise ValueError("Invalid image sidecar")
-        if tags.is_file():
-            changes.append((tags, None))
+        if _exists(tags):
+            changes.append((tags, None, image_revision(tags)))
 
     with ExitStack() as cleanup:
         for path, table in ((Path(index), True), (Path(sorted_list) if sorted_list else None, False)):
             if path is None:
                 continue
-            updated = _updated_index(path, root, images, table=table, cleanup=cleanup)
+            updated = _updated_index(path, root, images, table=table, cleanup=cleanup, archive=archive)
             if updated is not None:
-                changes.append((path, updated))
+                changes.append((path, *updated))
         for image, (relative, revision) in images.items():
             check_revision(image, relative, revision)
-        if before_commit is not None:
-            before_commit()
-        return apply_index_changes(changes)
+        if archive is not None:
+            archived = archive / "tags.csv"
+            archived_revision = image_revision(archived)
+
+        def verify_copies():
+            if final_check is not None:
+                final_check()
+            if archive is not None and image_revision(archived) != archived_revision:
+                raise ImageChangedError(archived)
+
+        return apply_index_changes(changes, root, index, before_commit=before_commit, final_check=verify_copies)
