@@ -28,7 +28,7 @@ jobs:
   images:
     uses: yrmuq/.github/.github/workflows/oci.yml@main
     with:
-      mode: ${{ inputs.premerge && 'check' || 'report' }}
+      mode: ${{ inputs.premerge && 'premerge' || 'report' }}
       source: ${{ inputs.source_sha || github.sha }}
       revision: main
       version: scan
