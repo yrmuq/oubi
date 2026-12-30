@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from oubi_cryptomator import COOKIE_NAME, Vault, VaultError
-from oubi_files import (IMAGE_EXTS, JPEG_XL_SUFFIX, WORKSPACE_METADATA_DIR, ImageChangedError, delete_source_images,
+from oubi_files import (IMAGE_EXTS, JPEG_XL_SUFFIX, JOURNAL, WORKSPACE_METADATA_DIR, ImageChangedError, delete_source_images,
                         atomic_text, content_revision, direct_image_files, image_files, image_revision, indexed_image_path,
                         is_workspace_metadata, recover_operations, sidecar_path, source_image_path)
 from oubi_duplicates import DATABASE_NAME, DuplicateError, DuplicateStore, duplicate_file, scan_duplicates
@@ -35,7 +35,7 @@ from oubi_nvidia import NvidiaRuntime
 from oubi_rocm import RocmRuntime
 from oubi_schedule import ScheduleError, Schedules, tpm_available, tpm_service_configured
 from oubi_thumbnails import VaultThumbnails, render_jpeg_xl_for_browser, render_thumbnail
-from tag_folder import DEFAULT_MODEL, recover_tags
+from tag_folder import DEFAULT_MODEL, journal_path, recover_tags
 
 # ===== SETTINGS =====
 HERE = Path(__file__).resolve().parent
@@ -1077,6 +1077,10 @@ def sort_command(plan=False, folders=None, *, workspace=None, output=None):
 
 
 # ===== STATE =====
+class _ReviewPaused(Exception):
+    """Vault shutdown requested while waiting to recover an earlier operation."""
+
+
 class App:
     def __init__(self, workspace=None, *, devices=None, index_guard=None):
         self.workspace = workspace
@@ -1560,6 +1564,10 @@ class App:
                 else:
                     message = self._delete_queued_image(item)
                 state = "warning" if message else "done"
+            except _ReviewPaused:
+                with self.review_ready:
+                    item["state"] = "waiting"
+                continue
             except DuplicateError as error:
                 state = "failed"
                 message = f"[{error.code}] " + text(error.code, language=language, **error.values)
@@ -1596,7 +1604,11 @@ class App:
                 for item in reviews:
                     item["remounted"] = True
             self.review_paused = False
-            self._start_review_worker()
+            try:
+                self._start_review_worker()
+            except RuntimeError as error:
+                self.review_paused = True
+                raise VaultError(315, error=str(error)) from error
 
     def deletion_status(self):
         with self.lock:
@@ -1695,7 +1707,16 @@ class App:
 
     def _remove_images(self, files, *, validate_keep=None):
         workspace = self.paths
-        self._recover_library()
+        index = Path(workspace.csv)
+        if os.path.lexists(index.parent / JOURNAL) or os.path.lexists(journal_path(index)):
+            # Vault close holds the guard while waiting for this queue to pause.
+            while not self.index_guard.acquire(timeout=0.1):
+                if self.review_paused:
+                    raise _ReviewPaused
+            try:
+                self._recover_library()
+            finally:
+                self.index_guard.release()
         catalog = self.catalog
 
         def before_commit():
@@ -2483,21 +2504,19 @@ class Handler(BaseHTTPRequestHandler):
         with self.app.vault.lock:
             app = self._scoped_app(scope)
             if app is None:
-                self._error(409, 172)
-                return
-            if app is self.app and app.schedule_scope == "images":
-                self._error(409, 342)
-                return
-            try:
-                app.queue_image_deletion(path, revision, self._language())
-            except DuplicateError as error:
-                status = 409 if error.code in (187, 188, 320) else 500
-                self._send(*self._error_response(status, error.code, **error.values))
-                return
-            except ValueError:
-                self._error(404, 87)
-                return
-        self._send(202, {"ok": True})
+                response = self._error_response(409, 172)
+            elif app is self.app and app.schedule_scope == "images":
+                response = self._error_response(409, 342)
+            else:
+                try:
+                    app.queue_image_deletion(path, revision, self._language())
+                    response = (202, {"ok": True})
+                except DuplicateError as error:
+                    status = 409 if error.code in (187, 188, 320) else 500
+                    response = self._error_response(status, error.code, **error.values)
+                except ValueError:
+                    response = self._error_response(404, 87)
+        self._send(*response)
 
     def _vault_action(self, path, payload):
         if self.headers.get_content_type() != "application/json":
@@ -2863,21 +2882,23 @@ class Handler(BaseHTTPRequestHandler):
             with self.app.vault.lock if scope else nullcontext():
                 app = self._scoped_app(scope)
                 if app is None:
-                    self._error(409, 172)
+                    response = self._error_response(409, 172)
                 elif app._ensure_count(refresh=True):
-                    self._send(202, {"ok": True})
+                    response = (202, {"ok": True})
                 else:
-                    self._error(409, 33)
+                    response = self._error_response(409, 33)
+            self._send(*response)
             return
         if parsed.path == "/api/stop":
             scope = parse_qs(parsed.query).get("scope", [""])[0]
             with self.app.vault.lock if scope else nullcontext():
                 app = self._scoped_app(scope)
                 if app is None:
-                    self._error(409, 172)
-                    return
-                app.stop()
-                self._send(200, {"ok": True})
+                    response = self._error_response(409, 172)
+                else:
+                    app.stop()
+                    response = (200, {"ok": True})
+            self._send(*response)
             return
         if parsed.path == "/api/download":
             if not self.app.retry_download():
@@ -2911,15 +2932,16 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(scope, str):
             self._error(400, 89)
             return
+        self._send(*self._job_response(scope, payload))
+
+    def _job_response(self, scope, payload):
         with self.app.vault.lock:
             app = self._scoped_app(scope)
             if app is None:
-                self._error(409, 172)
-                return
+                return self._error_response(409, 172)
             mode = payload.get("mode")
             if self.app.schedule_scope:
-                self._error(409, 342)
-                return
+                return self._error_response(409, 342)
             normal = self.app.status()
             vault_app = self.app.vault.app
             busy = normal["job_running"] or bool(vault_app and vault_app.status()["job_running"])
@@ -2934,9 +2956,8 @@ class Handler(BaseHTTPRequestHandler):
                     gpu=payload.get("gpu", "auto"), destination=payload.get("destination"),
                 )
             if reason:
-                self._send(409, {"error": reason})
-                return
-            self._send(200, {"ok": True, "job_id": app.status()["job_id"]})
+                return 409, {"error": reason}
+            return 200, {"ok": True, "job_id": app.status()["job_id"]}
 
     def _schedule_action(self, payload):
         if self.headers.get_content_type() != "application/json":

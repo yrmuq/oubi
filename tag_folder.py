@@ -349,6 +349,14 @@ def download_model(repo_id, *, emit=print, pinned=None):
                 if not valid_file(path, size):
                     raise ValueError(failure(441))
                 emit(say(53, name=name), flush=True)
+        try:
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            with atomic_text(manifest) as stream:
+                json.dump([revision, files], stream)
+        except OSError:
+            # A pinned job can still use the last complete manifest on a read-only volume.
+            emit(failure(428), file=sys.stderr)
+            raise
     except Exception as error:
         if rate_limited(error):
             emit(say(54), flush=True)
@@ -359,13 +367,6 @@ def download_model(repo_id, *, emit=print, pinned=None):
         emit(say(427), flush=True)
         return saved
 
-    try:
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_text(manifest) as stream:
-            json.dump([revision, files], stream)
-    except OSError:
-        emit(failure(428), file=sys.stderr)
-        raise
     emit(say(55 if missing else 50), flush=True)
     return revision
 
@@ -530,8 +531,8 @@ class TagIndex:
                             or txt.read_text(encoding="utf-8") != sidecar_text(tags)):
                         conflicts += 1
                         continue
-                except FileNotFoundError:
-                    # No sidecar was published for this entry. The regular scan can retry it.
+                except (FileNotFoundError, NotADirectoryError):
+                    # The image vanished or its sidecar was never published. Recover the rest.
                     continue
                 self.rows[key] = {**(row or {"file": key}), **tags}
                 self.changed = True

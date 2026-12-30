@@ -58,7 +58,7 @@ COPY languages /opt/oubi/languages
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 755 /usr/local/bin/entrypoint.sh /opt/oubi/tag_folder.py /opt/oubi/sort_images.py /opt/oubi/oubi_web.py
 
-RUN install -d -o 1000 -g 1000 /data /cache /images /output
+RUN case "$(cat /opt/oubi/VERSION)" in *-dev.*) install -d -o 1000 -g 1000 /data /cache /images /output ;; esac
 WORKDIR /data
 COPY --chmod=755 scripts/check-channel.sh /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/check-channel.sh", "/usr/local/bin/entrypoint.sh"]

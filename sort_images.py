@@ -26,7 +26,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from oubi_files import (delete_source_images, image_revision, indexed_image_path,
+from oubi_files import (content_revision, delete_source_images, image_revision, indexed_image_path,
                         is_workspace_metadata, sidecar_path, stored_image_path)
 from oubi_index import report_changes
 
@@ -281,13 +281,22 @@ def main():
 
 def copy_new(source, target):
     with source.open("rb") as reader, target.open("xb") as writer:
+        def owns_target():
+            try:
+                return os.path.samestat(os.fstat(writer.fileno()), target.lstat())
+            except OSError:
+                return False
+
         try:
             shutil.copyfileobj(reader, writer)
             writer.flush()
             os.fsync(writer.fileno())
+            if not owns_target():
+                raise OSError("[426] " + say(426, path=target))
             shutil.copystat(source, target)
         except BaseException:
-            target.unlink(missing_ok=True)
+            if owns_target():
+                target.unlink(missing_ok=True)
             raise
 
 
@@ -441,7 +450,8 @@ def sort_files(args, record):
             if txt.parent.is_symlink():
                 raise ValueError(txt)
             copy_new(src, dst)
-            copies[dst] = image_revision(dst)
+            if args.move:
+                copies[src.absolute()] = (dst, image_revision(dst))
             if (args.move or args.copy_txt) and tags_revision:
                 destination = sidecar_path(dst)
                 if not args.copy_txt:
@@ -450,7 +460,8 @@ def sort_files(args, record):
                     raise ValueError(destination)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 copy_new(txt, destination)
-                copies[destination] = image_revision(destination)
+                if args.move:
+                    copies[txt.absolute()] = (destination, image_revision(destination))
             if image_revision(src) != revision:
                 raise OSError("[426] " + say(426, path=src))
             if args.move:
@@ -463,8 +474,17 @@ def sort_files(args, record):
         root = (args.source_root or Path(os.path.commonpath([src.absolute().parent for src, _, _ in moved]))).resolve()
         files = [(str(src.absolute().relative_to(root)), revision) for src, revision, _ in moved]
 
+        def check_copy(source, digest):
+            path, expected = copies[source]
+            try:
+                if content_revision(path, expected) == digest:
+                    return
+            except (OSError, ValueError) as error:
+                raise OSError("[426] " + say(426, path=path)) from error
+            raise OSError("[426] " + say(426, path=path))
+
         def validate_destinations():
-            for path, expected in copies.items():
+            for path, expected in copies.values():
                 if image_revision(path) != expected:
                     raise OSError("[426] " + say(426, path=path))
 
@@ -479,7 +499,7 @@ def sort_files(args, record):
         try:
             if delete_source_images(root, files, index=args.csv, sorted_list=args.sorted_list,
                                     excluded=args.exclude, before_commit=validate_sources,
-                                    archive=archive, final_check=validate_destinations):
+                                    archive=archive, check_staged=check_copy, final_check=validate_destinations):
                 print("[189] " + say(189), file=sys.stderr)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)

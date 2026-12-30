@@ -10,9 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tag_folder import (
     DownloadMeter,
+    ORDER,
+    TagIndex,
     apply_gfx_override,
     byte_progress,
     chunked,
+    download_model,
     find_pending_images,
     format_bytes,
     list_model_files,
@@ -26,6 +29,48 @@ from tag_folder import (
 
 
 class TagBatchTests(unittest.TestCase):
+    def test_manifest_write_failure_uses_only_a_verified_pinnable_revision(self):
+        model = "example/model"
+        previous, current = "a" * 40, "b" * 40
+        files = [("config.json", 10), ("model.safetensors", 20)]
+        with TemporaryDirectory() as home, patch.dict(os.environ, {"HF_HOME": home}), \
+                patch("tag_folder.list_model_files", return_value=(previous, files)) as lookup, \
+                patch("tag_folder.cached_file", side_effect=lambda _, name, rev: str(Path(home) / rev / name)):
+            for revision in (previous, current):
+                folder = Path(home) / revision
+                folder.mkdir()
+                for name, size in files:
+                    (folder / name).write_bytes(b"x" * size)
+            self.assertEqual(download_model(model, emit=Mock()), previous)
+            with patch("tag_folder.atomic_text", side_effect=PermissionError("read-only")):
+                self.assertEqual(download_model(model, emit=Mock()), previous)
+                lookup.return_value = (current, files)
+                self.assertEqual(download_model(model, emit=Mock()), previous)
+                self.assertEqual(download_model(model, pinned=previous), previous)
+                (Path(home) / previous / "model.safetensors").write_bytes(b"short")
+                with self.assertRaises(PermissionError):
+                    download_model(model, emit=Mock())
+
+    def test_recover_remaining_tags_after_external_removal(self):
+        from oubi_files import image_revision, sidecar_path
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            index = TagIndex(root / "tags.csv", root, None)
+            gone, present = root / "gone.jpg", root / "present.jpg"
+            tags = {name: "test" if name == "general" else "" for name in ORDER}
+            updates = {}
+            for path in (gone, present):
+                path.touch()
+                updates[path] = (image_revision(path), None, tags)
+            with patch.object(index, "save", side_effect=OSError("full")), self.assertRaises(OSError):
+                index.commit(updates, no_txt=False, force=False)
+            gone.unlink()
+            restored = TagIndex(index.path, root, None)
+            restored.recover(quiet=True)
+            self.assertFalse(restored.journal.exists())
+            self.assertEqual(list(TagIndex(index.path, root, None).rows), [str(present)])
+            self.assertEqual(sidecar_path(gone).read_text(), "test")
+
     def test_model_files_and_pipeline_use_the_same_discovered_revision(self):
         revision = "a" * 40
         model = "local-test/example-model"

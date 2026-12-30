@@ -1,11 +1,15 @@
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import sort_images
+from oubi_files import JOURNAL, sidecar_path
 from sort_images import (
     genre_folder,
     group_series,
@@ -15,6 +19,63 @@ from sort_images import (
     sort_history,
     stick_character,
 )
+
+
+class CopyIntegrityTests(unittest.TestCase):
+    def test_move_compares_each_copy_to_its_staged_original(self):
+        for change_tags, export in ((False, False), (True, False), (True, True)):
+            with self.subTest(tags=change_tags, export=export), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                album = root / "album"
+                album.mkdir()
+                image = album / "one.jpg"
+                image.write_bytes(b"first")
+                tags = sidecar_path(image)
+                tags.parent.mkdir()
+                tags.write_bytes(b"named")
+                table = root / "tags.csv"
+                table.write_text("file,general\none.jpg,named\n")
+                args = ["sort", "--source-root", str(album), "--csv", str(table),
+                        "--out", str(root / "output"), "--move"]
+                if export:
+                    args.append("--copy-txt")
+                copy = sort_images.copy_new
+                replaced = []
+
+                def replace_after_copy(source, target):
+                    copy(source, target)
+                    if source == (tags if change_tags else image):
+                        other = target.with_suffix(".temporary")
+                        other.write_bytes(b"other")
+                        other.replace(target)
+                        replaced.append(target)
+
+                with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()), \
+                        patch.object(sort_images, "copy_new", side_effect=replace_after_copy), \
+                        self.assertRaisesRegex(OSError, r"\[426\]"):
+                    sort_images.main()
+                self.assertEqual(image.read_bytes(), b"first")
+                self.assertEqual(tags.read_bytes(), b"named")
+                self.assertEqual(table.read_text(), "file,general\none.jpg,named\n")
+                self.assertEqual(replaced[0].read_bytes(), b"other")
+                self.assertFalse((root / JOURNAL).exists())
+
+    def test_failed_copy_does_not_unlink_a_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, target = root / "source.jpg", root / "target.jpg"
+            source.write_bytes(b"original")
+
+            def fail(*_):
+                other = root / "temp"
+                other.write_bytes(b"another")
+                other.replace(target)
+                raise OSError("copy failed")
+
+            with patch("sort_images.shutil.copyfileobj", side_effect=fail), self.assertRaises(OSError):
+                sort_images.copy_new(source, target)
+            self.assertEqual(target.read_bytes(), b"another")
+            self.assertEqual(source.read_bytes(), b"original")
 
 
 def page(char, girls="1girl", copy="evangelion"):

@@ -437,7 +437,8 @@ def recover_files(root, index, sorted_list):
     return True
 
 
-def apply_index_changes(changes, root, index, *, moves=(), move_files=None, before_commit=None, final_check=None):
+def apply_index_changes(changes, root, index, *, moves=(), move_files=None, before_commit=None,
+                        check_staged=None, final_check=None):
     """Journal moves and index replacements together, with one durable commit point."""
     journal = Path(index).absolute().parent / JOURNAL
     if _exists(journal):
@@ -487,6 +488,8 @@ def apply_index_changes(changes, root, index, *, moves=(), move_files=None, befo
             if (content_revision(backup, verified[backup]) != digest
                     or (replacement is not None and _digest(path) != replacement)):
                 raise ImageChangedError(path)
+            if replacement is None and check_staged is not None:
+                check_staged(path, digest)
         if final_check is not None:
             final_check()
         for path, backup, _, replacement in records:
@@ -526,7 +529,7 @@ def source_image_path(root, relative, excluded=None):
 
 
 def delete_source_images(root, files, *, index, sorted_list, excluded=None, before_commit=None,
-                         final_check=None, archive=None):
+                         check_staged=None, final_check=None, archive=None):
     root = Path(root).resolve()
     excluded = Path(excluded).resolve() if excluded else None
     images = {}
@@ -574,4 +577,5 @@ def delete_source_images(root, files, *, index, sorted_list, excluded=None, befo
             if archive is not None and image_revision(archived) != archived_revision:
                 raise ImageChangedError(archived)
 
-        return apply_index_changes(changes, root, index, before_commit=before_commit, final_check=verify_copies)
+        return apply_index_changes(changes, root, index, before_commit=before_commit,
+                                   check_staged=check_staged, final_check=verify_copies)

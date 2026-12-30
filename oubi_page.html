@@ -71,7 +71,7 @@
   }
 }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
-body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px 12px; box-sizing: border-box; min-height: 48px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: var(--pane); }
 .head-compute { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
 #app-mode { min-width: 102px; padding: 5px 12px; }
@@ -799,6 +799,7 @@ let untaggedFirst = readPreference("oubi.folder-order") !== "default";
 const fileTileBatch = 200;
 let visibleFileTiles = fileTileBatch;
 let folderFiles = [];
+let folderFilesKnown = false;
 let folderRequest = 0;
 let vaultScope = __OUBI_VAULT_SCOPE__;
 let folderLocation = "";
@@ -1444,8 +1445,8 @@ function renderFolders() {
     label.textContent = name;
     button.append(folderIcon(folder), label);
     button.title = t(181);
-    button.onclick = () => {
-      if (selected.has(folderLocation) && folderFiles.length && !window.confirm(t(491))) return;
+    const select = () => {
+      if (selected.has(folderLocation) && (folderFiles.length || !folderFilesKnown) && !window.confirm(t(491))) return;
       if (selected.delete(folderLocation)) {
         for (const child of folders) selected.add(child.path);
       }
@@ -1458,6 +1459,14 @@ function renderFolders() {
       folderSelectionTimer = setTimeout(() => {
         loadGallery(true);
       }, 250);
+    };
+    button.onclick = event => {
+      if (event.detail && selected.has(folderLocation) && (folderFiles.length || !folderFilesKnown)) {
+        clearTimeout(folderSelectionTimer);
+        folderSelectionTimer = setTimeout(select, 300);
+      } else {
+        select();
+      }
     };
     button.ondblclick = () => navigateFolders(folder.path);
     button.onkeydown = event => {
@@ -1527,6 +1536,7 @@ function appendFileTiles(files, start) {
 }
 
 function takeFolderFiles(files) {
+  folderFilesKnown = true;
   if (JSON.stringify(files) === JSON.stringify(folderFiles)) return;
   folderFiles = files;
   renderFolders();
@@ -1660,6 +1670,7 @@ function selectFolderLocation(path) {
   renderFilter();
   refreshGenreGhosts();
   folderFiles = [];
+  folderFilesKnown = false;
   visibleFileTiles = fileTileBatch;
   folders = [];
   renderFolders();
